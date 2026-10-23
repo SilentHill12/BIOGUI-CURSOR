@@ -45,6 +45,16 @@ Then:
 `<stamp>` is the task's start time; BIOGUI stamps the `.bio` with the stop time, so the two differ. With no recording
 path, the sidecar files go to `biogui_cursor\Data\`.
 
+## Checking a recording's triggers
+
+```bash
+python tools/check_trigger_alignment.py Data/subject0/cursor_subject0_cursor_session_<stamp>.json
+```
+
+It checks that the `.bio` trigger channel holds the session's trigger sequence and reports the delay from each
+`setTrigger` to the first packet carrying the new value (first headset run, 2026-10-23: median 32 ms, max 134 ms,
+packets every ~100 ms).
+
 ## Keeping sessions (upload to GitHub)
 
 Every run lands in `Data/`, which git ignores, test runs included. To keep a real session, after streaming has
