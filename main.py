@@ -18,10 +18,11 @@ limitations under the License.
 """
 
 import argparse
+import os
 import socket
 import sys
 
-from PySide6.QtCore import QObject, QThread, Qt, Signal
+from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 from biogui import BioGUI
@@ -106,6 +107,9 @@ if __name__ == "__main__":
         required=False,
         help="Port for remote acquisition management",
     )
+    # biogui_cursor: setup presets (biogui/preset.py)
+    parser.add_argument("--preset", help="setup preset to load at launch (default: presets/default.json if it exists)")
+    parser.add_argument("--no-preset", action="store_true", help="don't load any preset at launch")
     args = vars(parser.parse_args())
 
     # Enable logging
@@ -121,6 +125,13 @@ if __name__ == "__main__":
 
     # Instantiate app
     app = BioGUI()
+
+    # biogui_cursor: Presets menu, and restore a saved setup at launch
+    from biogui import preset as _preset
+    _preset.install_menu(app)
+    _preset_path = args["preset"] or (_preset.DEFAULT_PRESET if os.path.exists(_preset.DEFAULT_PRESET) else None)
+    if _preset_path and not args["no_preset"]:
+        QTimer.singleShot(0, lambda: _preset.load(app, _preset_path))
 
     if args["rem_port"]:
         # Instantiate socket listener for remote acquisition execution
