@@ -77,6 +77,12 @@ class ModuleController(QObject):
         teleprompterAction.triggered.connect(self._teleprompterActionHandler)
         moduleMenu.addAction(teleprompterAction)
 
+        # 4. Center-out task
+        centerOutAction = QAction("Configure center-out task", self)
+        centerOutAction.setCheckable(True)
+        centerOutAction.triggered.connect(self._centerOutActionHandler)
+        moduleMenu.addAction(centerOutAction)
+
     def _triggerActionHandler(self, checked: bool) -> None:
         """Handler for the "configure triggers" action."""
         if checked:
@@ -109,3 +115,14 @@ class ModuleController(QObject):
             teleprompterModule = self._modules.pop("teleprompter")
             teleprompterModule.unsubscribe(self._mainController, self._mainWin)
             del teleprompterModule
+
+    def _centerOutActionHandler(self, checked: bool) -> None:
+        """Handler for the "configure center-out task" action."""
+        if checked:
+            centerOutModule = modules.CenterOutController()
+            centerOutModule.subscribe(self._mainController, self._mainWin)
+            self._modules["centerOut"] = centerOutModule
+        else:
+            centerOutModule = self._modules.pop("centerOut")
+            centerOutModule.unsubscribe(self._mainController, self._mainWin)
+            del centerOutModule

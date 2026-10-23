@@ -19,5 +19,11 @@ limitations under the License.
 from .processing import ProcessingController
 from .trigger import TriggerController
 from .teleprompter import TeleprompterController
+from .center_out import CenterOutController
 
-__all__ = ["ProcessingController", "TriggerController", "TeleprompterController"]
+__all__ = [
+    "ProcessingController",
+    "TriggerController",
+    "TeleprompterController",
+    "CenterOutController",
+]

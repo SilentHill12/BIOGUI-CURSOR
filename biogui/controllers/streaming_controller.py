@@ -537,6 +537,13 @@ class StreamingController(QObject):
         """MappingProxyType: Property representing a read-only view of the signals specification dictionary."""
         return MappingProxyType(self._sigInfo)
 
+    @property
+    def filePath(self) -> str | None:
+        """str or None: Property representing the recording path (directory + file name, no extension), or None if not recording."""
+        if self._fileWriterWorker is None:
+            return None
+        return self._fileWriterWorker.filePath
+
     @instanceSlot(str)
     def _handleErrors(self, errMessage: str) -> None:
         """When error occurs, stop collection and preprocessing and forward the error Qt Signal."""

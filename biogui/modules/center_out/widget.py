@@ -1,0 +1,172 @@
+"""
+Display of the center-out task. Drawing only: the controller tells it what to
+show each frame.
+
+
+Copyright 2026
+
+Licensed under the Apache License, Version 2.0 (the "License");
+...
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QCloseEvent, QColor, QFont, QKeyEvent, QPainter, QPen
+from PySide6.QtWidgets import QWidget
+
+from .state_machine import TaskState
+
+# Fraction of the shorter window side used by the square workspace
+AREA_FRACTION = 0.9
+
+BACKGROUND = QColor("#0b0b0e")
+OUTLINE = QColor(120, 120, 130, 110)
+OUTLINE_REST = QColor(70, 70, 78, 70)
+CENTER = QColor(150, 150, 160)
+CENTER_REST = QColor(80, 80, 88)
+TARGET_LIT = QColor("#f5a623")
+CURSOR = QColor("#00d5ff")
+CURSOR_REST = QColor("#2a5560")
+TEXT = QColor(230, 230, 235)
+TEXT_DIM = QColor(130, 130, 140)
+
+
+def worldToScreen(x: float, y: float, cx: float, cy: float, half: float) -> tuple[float, float]:
+    """
+    Map workspace (x, y), y up, to widget pixels, y down.
+
+    (cx, cy) is the pixel position of the workspace centre and half the pixel
+    length of one workspace unit.
+    """
+    return cx + x * half, cy - y * half
+
+
+class CenterOutWidget(QWidget):
+    """
+    Full-screen task display.
+
+    Parameters
+    ----------
+    config : dict
+        Validated config (sizes, instruction, number of trials).
+    targetPositions : dict of int: (float, float)
+        Target positions in workspace units.
+    """
+
+    widgetClosed = Signal()
+
+    def __init__(self, config: dict, targetPositions: dict) -> None:
+        super().__init__()
+        self.setWindowTitle("Center-out task")
+        self.resize(900, 900)
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
+
+        self._config = config
+        self._targetPositions = targetPositions
+        self._nTrials = config["nTrials"]
+        self._state: TaskState | None = None
+        self._cursor = (0.0, 0.0)
+        self._lastTrial = 0
+
+    # ---------- Geometry ----------
+
+    def area(self) -> tuple[float, float, float]:
+        """(cx, cy, half): workspace centre in pixels and pixels per workspace unit."""
+        side = AREA_FRACTION * min(self.width(), self.height())
+        return self.width() / 2, self.height() / 2, side / 2
+
+    def toScreen(self, x: float, y: float) -> QPointF:
+        return QPointF(*worldToScreen(x, y, *self.area()))
+
+    # ---------- Updates from the controller ----------
+
+    def setFrame(self, state: TaskState, cursor: tuple[float, float]) -> None:
+        self._state = state
+        self._cursor = cursor
+        if state.trial:
+            self._lastTrial = state.trial
+        self.update()
+
+    # ---------- Drawing ----------
+
+    def _circle(self, p: QPainter, x: float, y: float, r: float) -> None:
+        _, _, half = self.area()
+        p.drawEllipse(self.toScreen(x, y), r * half, r * half)
+
+    def _text(self, p: QPainter, rect: QRectF, text: str, size: int, color: QColor, flags) -> None:
+        p.setPen(color)
+        p.setFont(QFont("Arial", size))
+        p.drawText(rect, flags, text)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), BACKGROUND)
+
+        state = self._state
+        kind = state.kind if state is not None else "start"
+        dim = kind != "trial"
+        _, cy, half = self.area()
+        targetR = self._config["targetSize"]
+        cursorR = self._config["cursorSize"]
+
+        # Target outlines, shown faintly during trials and rests (not behind the
+        # START / DONE text)
+        p.setBrush(Qt.NoBrush)
+        if kind in ("trial", "rest"):
+            p.setPen(QPen(OUTLINE_REST if dim else OUTLINE, 2))
+            for x, y in self._targetPositions.values():
+                self._circle(p, x, y, targetR)
+
+        # Active target, filled during cue / move out / hold / move back
+        if state is not None and state.targetLit:
+            p.setPen(Qt.NoPen)
+            p.setBrush(TARGET_LIT)
+            self._circle(p, state.target_x, state.target_y, targetR)
+
+        # Centre marker
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(CENTER_REST if dim else CENTER, 2))
+        self._circle(p, 0.0, 0.0, cursorR * 1.6)
+
+        full = QRectF(self.rect())
+        if kind == "start":
+            self._text(p, full.adjusted(0, 0, 0, -0.5 * half), "START", 40, TEXT, Qt.AlignCenter)
+            instruction = self._config.get("instruction", "")
+            if instruction:
+                rect = QRectF(0, cy + 0.25 * half, self.width(), 0.3 * half)
+                self._text(p, rect, instruction, 20, TEXT_DIM, Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap)
+        elif kind == "done":
+            self._text(p, full.adjusted(0, 0, 0, -0.5 * half), "DONE", 40, TEXT, Qt.AlignCenter)
+        else:
+            p.setPen(Qt.NoPen)
+            p.setBrush(CURSOR_REST if kind == "rest" else CURSOR)
+            self._circle(p, self._cursor[0], self._cursor[1], cursorR)
+            if kind == "rest":
+                rect = QRectF(0, cy + 0.2 * half, self.width(), 0.15 * half)
+                self._text(p, rect, "rest", 18, TEXT_DIM, Qt.AlignHCenter | Qt.AlignTop)
+
+        # Trial counter
+        rect = QRectF(self.rect()).adjusted(16, 16, -16, -16)
+        self._text(
+            p,
+            rect,
+            f"{self._lastTrial} / {self._nTrials}",
+            12,
+            TEXT_DIM,
+            Qt.AlignRight | Qt.AlignBottom,
+        )
+        p.end()
+
+    # ---------- Window ----------
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key_Escape:
+            self.close()
+        else:
+            super().keyPressEvent(event)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self.widgetClosed.emit()
+        event.accept()

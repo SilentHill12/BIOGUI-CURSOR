@@ -1,0 +1,14 @@
+{
+  "task": "center_out_8",
+  "nTrials": 8,
+  "nTargets": 8,
+  "radius": 0.7,
+  "targetSize": 0.12,
+  "cursorSize": 0.06,
+  "phases_ms": {"holdCenter": 300, "cue": 200, "moveOut": 400, "holdTarget": 300, "moveBack": 400, "holdEnd": 200},
+  "rest_ms": 500,
+  "start_ms": 2000,
+  "seed": 1,
+  "source": "scripted",
+  "instruction": "Test run: 8 short trials."
+}
