@@ -1,0 +1,77 @@
+# Center-out task (tongue cursor)
+
+Eight-target center-out-and-back task, open loop: the cursor follows a scripted minimum-jerk path and the subject
+tracks it with the tongue tip. Code: `biogui/modules/center_out/`. Background: [TONGUE_CURSOR_MAP.md](TONGUE_CURSOR_MAP.md).
+
+## Running it
+
+```bash
+conda activate BioGuiGAP_cursor
+python main.py
+```
+
+At launch, `presets/default.json` loads automatically: GAPWatch on TCP port 3333 recording to
+`Data/subject0/cursor_subject0`, and the center-out module ticked with `configs/center_out_8.json`. Change the save path
+per subject in the data source's settings, or save a preset per subject with **Presets → Save current setup as
+preset…** and launch with `python main.py --preset presets/<file>.json`. `--no-preset` starts empty.
+
+Without a preset:
+
+1. Add the data source as usual and choose where the recording goes.
+2. **Modules → Configure center-out task**, then **Browse config** (`configs/center_out_8.json`) and tick the box.
+
+Then:
+
+3. Start streaming. The task opens as a floating square window (`"windowSize"`, default 700 px) that stays above
+   BIOGUI, so the traces stay visible beside it. It goes on a screen other than BIOGUI's if there is one (or
+   `"screen"` in the config). `"fullScreen": true` makes it full screen; `"stayOnTop": false` lets BIOGUI cover it.
+   It shows START and the instruction line for `start_ms`, then runs the trials. **Esc** (with the task window
+   focused) closes it early.
+4. After the last trial it shows DONE. Stop streaming as usual.
+
+`configs/center_out_test.json` is a 20 s version (8 short trials) for checking the setup.
+
+## What gets recorded
+
+- **Trigger** (in the `.bio`): `0` on the START screen and after the end, `trial*100 + target*10 + phase` during
+  trials (trial 1-64, target 1-8 counterclockwise from the right, phase 1-6), `-999` during rests. It is set at the
+  start of every segment, within one display frame.
+- **`<recording>_cursor_log_<stamp>.csv`**, next to the `.bio`: one row per frame (~60 Hz) with `t_perf`, `t_wall`
+  (Unix ms), `segment`, `trial`, `target`, `phase`, `trigger`, `cursor_x/y` (shown), `target_x/y`, `planned_x/y`,
+  `source`, `outcome` (empty until the closed loop).
+- **`<recording>_cursor_session_<stamp>.json`**: config, seed, target order, and the planned and observed start of
+  every segment in both clocks.
+
+`<stamp>` is the task's start time; BIOGUI stamps the `.bio` with the stop time, so the two differ. With no recording
+path, the sidecar files go to `biogui_cursor\Data\`.
+
+## Keeping sessions (upload to GitHub)
+
+Every run lands in `Data/`, which git ignores, test runs included. To keep a real session, after streaming has
+stopped:
+
+```bash
+python tools/keep_session.py Data/subject0/cursor_subject0_cursor_session_<stamp>.json --subject S01
+```
+
+It copies the session file, the frame log and the matching `.bio` (unchanged) into `sessions/S01/<stamp>/` and
+prints the `git add` / `commit` / `push` commands. It refuses sessions that did not run to the end (`status` other
+than `finished`) and recordings with no samples. The repository is
+[SilentHill12/BIOGUI-CURSOR](https://github.com/SilentHill12/BIOGUI-CURSOR) (private).
+
+## Tests and checks
+
+```bash
+python -m pytest tests -q
+```
+
+```bash
+python tools/center_out_timing_run.py --config configs/center_out_8.json --offscreen
+```
+
+## Closing the loop later
+
+Write `DecodedSource.position(t)` in `sources.py`, add `"decoded"` to the allowed sources in `config.py` and to
+`makeSource`. Hit/miss, hold tolerance and timeout go in the runner, with `holdTolerance` / `reachTimeout_ms` in the
+config and the `outcome` column in the log. A mid-session break is one more segment kind in
+`TaskStateMachine._buildTimeline`.
