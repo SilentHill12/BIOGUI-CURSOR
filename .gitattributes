@@ -1,0 +1,2 @@
+# Kept sessions are stored byte for byte (no line-ending conversion)
+sessions/*/** -text
