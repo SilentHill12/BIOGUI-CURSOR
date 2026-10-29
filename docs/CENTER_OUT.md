@@ -55,6 +55,23 @@ It checks that the `.bio` trigger channel holds the session's trigger sequence a
 `setTrigger` to the first packet carrying the new value (first headset run, 2026-10-23: median 32 ms, max 134 ms,
 packets every ~100 ms).
 
+## Aligning EMG and cursor (segmentation)
+
+```bash
+python tools/align_session.py sessions/subject0/<stamp>
+```
+
+Writes `Data/aligned/<subject>_<stamp>_aligned.npz` (one row per EMG sample: corrected time, trial / target /
+phase labels, displayed and planned cursor, target), `_segments.csv` (start and end sample of every phase) and
+`_alignment.json` (how the times were built, and the checks). Load with
+`d = np.load(path)`, e.g. `d["emg"][d["phase"] == 3]`.
+
+Why not just use the `.bio` as is: the GAPWatch samples at ~1994 Hz, not 2000, and the rate wanders; it drops
+blocks now and then, which BIOGUI's joined data hides; and the `.bio` trigger channel changes up to ~285 ms
+before the samples it marks (median 72 ms), because a trigger is attached to a whole packet on arrival. The
+script times every sample from the headset's own timestamps and labels samples from the session file. See the
+header of `tools/align_session.py`.
+
 ## Keeping sessions (upload to GitHub)
 
 Every run lands in `Data/`, which git ignores, test runs included. To keep a real session, after streaming has
