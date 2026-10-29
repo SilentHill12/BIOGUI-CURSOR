@@ -5,7 +5,7 @@
   "radius": 0.7,
   "targetSize": 0.12,
   "cursorSize": 0.06,
-  "phases_ms": {"holdCenter": 1000, "cue": 500, "moveOut": 1000, "holdTarget": 1000, "moveBack": 1000, "holdEnd": 500},
+  "phases_ms": {"holdCenter": 1000, "cue": 500, "moveOut": 2000, "holdTarget": 2000, "moveBack": 2000, "holdEnd": 1000},
   "rest_ms": 2000,
   "start_ms": 10000,
   "seed": null,
