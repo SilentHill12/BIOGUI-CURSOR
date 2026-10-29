@@ -44,6 +44,7 @@ OUTPUT arrays (N = number of EMG samples):
   planned_x, planned_y (N,)   exact scripted path (NaN outside the task)
   target_x, target_y  (N,)    current trial's target (NaN outside trials)
   gaps       (G, 3)   int64   [sample index after the gap, missing samples, missing blocks]
+  segment_times (S, 6) float64 [kind, trial, target, phase, start t, end t] per segment (host s)
   meta       ()       str     JSON: rates, offsets, file names
 """
 
@@ -312,6 +313,10 @@ def main() -> None:
         trigger_bio=trigSample.astype(np.int32),
         cursor_x=cursorX, cursor_y=cursorY, planned_x=plannedX, planned_y=plannedY,
         target_x=targetX, target_y=targetY, gaps=gaps, meta=json.dumps(meta),
+        segment_times=np.array(
+            [[KIND_CODES[s["kind"]], s["trial"], s["target"], s["phase"], a, b]
+             for s, a, b in zip(segs, starts, list(starts[1:]) + [taskEnd])]
+        ),
     )
     with open(base + "_segments.csv", "w", newline="") as f:
         w = csv.writer(f)

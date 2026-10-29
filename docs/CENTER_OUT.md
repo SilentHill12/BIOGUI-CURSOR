@@ -72,6 +72,22 @@ before the samples it marks (median 72 ms), because a trigger is attached to a w
 script times every sample from the headset's own timestamps and labels samples from the session file. See the
 header of `tools/align_session.py`.
 
+Then, to split by trial and phase (and drop bad channels, zero-indexed):
+
+```bash
+python tools/segment_session.py Data/aligned/subject0_<stamp>_aligned.npz --drop-channels 2 6 7
+```
+
+```python
+import sys; sys.path.insert(0, "tools")
+from segment_session import load_segmented
+trials, info = load_segmented("Data/aligned/subject0_<stamp>_segmented.npz")
+trials[11]["phases"][3]["emg"]   # trial 12, move out: (samples, kept channels); info["channels"] maps columns
+```
+
+Each phase also has `t`, `t_task`, the displayed and planned cursor, and `gap_samples` (headset samples missing
+inside it).
+
 ## Keeping sessions (upload to GitHub)
 
 Every run lands in `Data/`, which git ignores, test runs included. To keep a real session, after streaming has

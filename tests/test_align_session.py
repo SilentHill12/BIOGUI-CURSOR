@@ -120,3 +120,35 @@ def test_alignment_recovers_true_sample_times(testConfig, tmp_path):
     mismatch = np.mean(truePhase != d["phase"])
     assert mismatch < 0.002  # only samples within ~1 ms of a boundary
     assert set(np.unique(d["trial"][d["trial"] > 0])) == set(range(1, testConfig["nTrials"] + 1))
+
+    # Segmenting by trial, then phase, with a channel dropped
+    sys.path.insert(0, str(REPO / "tools"))
+    from segment_session import load_segmented
+
+    res = subprocess.run(
+        [sys.executable, str(REPO / "tools" / "segment_session.py"), str(out / "S99_stamp_aligned.npz"),
+         "--drop-channels", "0"],
+        capture_output=True, text=True,
+    )
+    assert res.returncode == 0, res.stderr + res.stdout
+    trials, info = load_segmented(str(out / "S99_stamp_segmented.npz"))
+    assert info["channels"] == [1] and info["dropped_channels"] == [0]
+    assert [t["trial"] for t in trials] == list(range(1, testConfig["nTrials"] + 1))
+    assert [t["target"] for t in trials] == sched.targets
+    for t in trials:
+        assert sorted(t["phases"]) == [1, 2, 3, 4, 5, 6]
+        for p in t["phases"].values():
+            assert p["emg"].shape == (len(p["t"]), 1)
+            assert np.all(d["phase"][p["start_sample"]:p["end_sample"]] == p["phase"])
+    # Every missing sample that falls in a trial phase is counted once
+    dropped = np.concatenate([np.arange(3000, 3018), np.arange(9000, 9022)])
+    droppedTimes = (blockTrue[dropped][:, None] + np.arange(BLOCK)[None, :] * period[dropped][:, None] / BLOCK).ravel()
+    tShiftDropped = droppedTimes + LATENCY_MIN
+    ends = list(starts[1:]) + [starts[-1] + segs[-1]["duration_ms"] / 1000]
+    inTrialPhase = sum(
+        int(np.sum((tShiftDropped >= a) & (tShiftDropped < b)))
+        for s, a, b in zip(segs, starts, ends) if s["kind"] == "trial"
+    )
+    counted = sum(p["gap_samples"] for t in trials for p in t["phases"].values())
+    assert inTrialPhase > 0
+    assert abs(counted - inTrialPhase) <= 2  # the script spaces missing samples evenly in each gap
