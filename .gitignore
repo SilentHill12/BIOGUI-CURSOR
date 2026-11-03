@@ -181,5 +181,8 @@ biogui/controllers/adapted(outdated)/
 HANDOFF_claude_code.md
 load_to_lingua_instructions.txt
 
+# Trained decoder checkpoints (analysis/decoder_quickstart.py --save-model) stay local
+models/
+
 # Kept center-out sessions (tools/keep_session.py) are tracked, recordings included
 !sessions/**/*.bio
