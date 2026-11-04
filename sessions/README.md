@@ -39,16 +39,13 @@ has everything:
 conda activate BioGuiGAP_cursor
 ```
 
-Anywhere else, make an env and install the requirements:
+Anywhere else, build the env from `environment.yml` (Python 3.12, the requirements, PyTorch, pytest, JupyterLab):
 
 ```bash
-conda create -n biogui_cursor python=3.13
+conda env create -f environment.yml
 ```
 ```bash
 conda activate biogui_cursor
-```
-```bash
-pip install -r requirements.txt
 ```
 
 Run every command below from the repository's top folder.
@@ -140,6 +137,22 @@ Get-ChildItem sessions\*\* -Directory | ForEach-Object { python tools/align_sess
 ```
 ```powershell
 Get-ChildItem Data\aligned\*_aligned.npz | ForEach-Object { python tools/segment_session.py $_.FullName --drop-channels 2 6 7 }
+```
+
+## Offline analysis environment
+
+The `environment.yml` env above is all you need to work without the headset. Register it as a Jupyter kernel once:
+
+```bash
+python -m ipykernel install --user --name biogui_cursor --display-name "Python (biogui_cursor)"
+```
+
+`jupyter lab` then offers "Python (biogui_cursor)". On Apple silicon, PyTorch uses the GPU (`mps`) automatically.
+`analysis/decoder_quickstart.py` is a short template for new decoders (ridge baseline plus an editable PyTorch MLP,
+leave-one-block-out R² for vx and vy):
+
+```bash
+python analysis/decoder_quickstart.py Data/aligned/subject0_2026-10-29_14-51-18_aligned.npz --drop-channels 2 6 7
 ```
 
 ## Things to know before analysing

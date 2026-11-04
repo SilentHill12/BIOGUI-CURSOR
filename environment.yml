@@ -1,0 +1,12 @@
+name: biogui_cursor
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - -r requirements.txt
+      - -r analysis/requirements.txt
+      - pytest
+      - ipykernel
+      - jupyterlab

@@ -23,6 +23,9 @@ Run every command from the repository's top folder.
 | `plot_trajectories.py` | integrates decoded velocity into center-out trajectories (needs `velocity_models.py` predictions) |
 | `learning_curve.py` | held-out R² vs number of training blocks |
 | `relabel.py` | burst-timed labels (`velocity_models.py --relabel`); did not improve results on the first session |
+| `decoder_quickstart.py` | template for new decoders: ridge, PyTorch MLP and causal CNN, leave-one-block-out scores, predictions and loss curves; `--save-model` writes a CNN checkpoint |
+| `decode_with_checkpoint.py` | decodes an aligned session with a saved CNN checkpoint and scores it (`loadCnn()` in `decoder_quickstart.py` loads one) |
+| `plot_losses.py` | training and held-out loss per epoch for the MLP and CNN (needs `decoder_quickstart.py` losses) |
 
 ```bash
 python analysis/velocity_models.py Data/aligned/subject0_2026-10-29_14-51-18_aligned.npz --drop-channels 2 6 7
