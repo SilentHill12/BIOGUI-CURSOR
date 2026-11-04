@@ -13,8 +13,9 @@ settings it was trained with (see live_features.py):
     "trained_on": {...}          # free-form, copied into the session file
 }
 
-To add a model (an MLP, a CNN): write a Decoder subclass and add it to DECODER_KINDS.
-The rest of the closed loop only calls predict().
+To add a model: write a Decoder subclass and add it to DECODER_KINDS. The rest of the
+closed loop only calls predict(). A CNN checkpoint (.pt, from
+analysis/decoder_quickstart.py --save-model) can be used directly as a decoder path.
 
 Pure Python + numpy, no Qt.
 
@@ -28,7 +29,9 @@ Licensed under the Apache License, Version 2.0 (the "License");
 from __future__ import annotations
 
 import json
+import pickle
 from abc import ABC, abstractmethod
+from collections import deque
 
 import numpy as np
 
@@ -65,12 +68,71 @@ class LinearDecoder(Decoder):
         return float(v[0]), float(v[1])
 
 
+class CnnDecoder(Decoder):
+    """
+    Causal CNN from a checkpoint (analysis/decoder_quickstart.py --save-model).
+
+    The CNN maps a sequence of windows to one velocity per window, and each output only
+    depends on the last `receptive` windows, so predict() keeps those in a buffer and
+    returns the newest output. That equals one pass over the whole sequence. PyTorch is
+    only imported when a CNN is loaded, so open loop and the linear decoder don't need it.
+    """
+
+    kind = "cnn"
+
+    def __init__(self, checkpoint: dict) -> None:
+        import torch
+
+        from analysis.decoder_quickstart import CNN
+
+        self._torch = torch
+        torch.set_num_threads(1)  # this runs on BIOGUI's main thread, between frames
+        config = checkpoint["cnn_config"]
+        self.model = CNN(**config)
+        self.model.load_state_dict(checkpoint["state_dict"])
+        self.model.eval()
+        self._mu = checkpoint["mu"].numpy()
+        self._sd = checkpoint["sd"].numpy()
+        self._ymu = checkpoint["ymu"].numpy()
+        self._ysd = checkpoint["ysd"].numpy()
+        self.inputSize = len(self._mu)
+        self.receptive = 1 + (config["kernel"] - 1) * sum(config["dilations"])
+        self._buffer: deque = deque(maxlen=self.receptive)
+
+    def predict(self, x: np.ndarray) -> tuple[float, float]:
+        self._buffer.append((x - self._mu) / self._sd)
+        seq = np.array(self._buffer, dtype=np.float32).T[None]  # (1, C, T)
+        with self._torch.no_grad():
+            out = self.model(self._torch.from_numpy(seq))[0, :, -1].numpy()
+        v = out * self._ysd + self._ymu
+        return float(v[0]), float(v[1])
+
+
 DECODER_KINDS = {"linear": LinearDecoder}
+
+
+def _loadCheckpoint(filePath: str) -> tuple[Decoder, LiveFeatures, dict]:
+    """A CNN checkpoint (.pt), with features as it was trained on: log of the normalized envelopes."""
+    try:
+        import torch
+
+        checkpoint = torch.load(filePath, map_location="cpu", weights_only=True)
+        f = checkpoint["features"]
+        spec = {"fs": f["fs"], "win_s": f["win_s"], "step_s": f["step_s"], "level_tau_s": f["running_level_tau_s"],
+                "log_inputs": f["log"]}
+        features = LiveFeatures(f["channels"], spec)
+        decoder = CnnDecoder(checkpoint)
+    except (ImportError, OSError, RuntimeError, KeyError, TypeError, pickle.UnpicklingError) as e:
+        raise ValueError(f"could not load CNN checkpoint {filePath}: {e!r}") from e
+    if decoder.inputSize != features.inputSize:
+        raise ValueError(f"the CNN takes {decoder.inputSize} channels but its features give {features.inputSize}")
+    bundle = {"kind": CnnDecoder.kind, "channels": f["channels"], "trained_on": checkpoint.get("training")}
+    return decoder, features, bundle
 
 
 def loadDecoder(filePath: str) -> tuple[Decoder, LiveFeatures, dict]:
     """
-    Load a decoder file.
+    Load a decoder file: JSON (see above) or a CNN checkpoint (.pt).
 
     Returns
     -------
@@ -80,6 +142,8 @@ def loadDecoder(filePath: str) -> tuple[Decoder, LiveFeatures, dict]:
     ------
     ValueError if the file is unreadable or inconsistent.
     """
+    if filePath.endswith(".pt"):
+        return _loadCheckpoint(filePath)
     try:
         with open(filePath, encoding="utf-8") as f:
             bundle = json.load(f)

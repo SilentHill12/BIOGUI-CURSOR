@@ -159,7 +159,13 @@ python tools/fake_gapwatch.py sessions/subject0/2026-10-29_14-51-18
 ```
 
 **Choosing a decoder:** set `decoder.path` in the config, then load that config with **Browse config**. One config per
-decoder is the simplest way to switch.
+decoder is the simplest way to switch. It can be a JSON decoder or a CNN checkpoint (`.pt`) from
+`analysis/decoder_quickstart.py --save-model`; PyTorch is only needed for a CNN. Example:
+`configs/center_out_closed_loop_replay_cnn_subject0.json`.
+
+**CPU and GPU:** on this PC, training uses the GPU automatically, given a CUDA build of PyTorch (`BioGuiGAP_cursor` has
+one: `pip install torch==2.15.0+cu132 --index-url https://download.pytorch.org/whl/cu132`). Live decoding runs on the
+CPU: the CNN takes under a millisecond per output there, and a GPU is no faster at this size.
 
 **What gets written:** the usual frame log and session file (now with `trials`, `decoder`, `decoded_vx/vy`), plus
 `<recording>_cursor_decoder_<stamp>.csv` with one row per decoder output. `keep_session.py` keeps it too;
