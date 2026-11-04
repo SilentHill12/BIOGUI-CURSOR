@@ -122,6 +122,8 @@ def main() -> None:
     jsonPath, csvPath, bioPath = findSessionFiles(folder)
     with open(jsonPath, encoding="utf-8") as f:
         session = json.load(f)
+    if session["config"]["source"] != "scripted":
+        sys.exit("closed-loop sessions are not supported yet: this script assumes the scripted timeline and path")
     bio = readBio(bioPath)
     sigs = bio["signals"]
     emg = sigs["emg"]["data"]

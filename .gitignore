@@ -183,3 +183,6 @@ load_to_lingua_instructions.txt
 
 # Kept center-out sessions (tools/keep_session.py) are tracked, recordings included
 !sessions/**/*.bio
+
+# Trained decoders stay local; rebuild with tools/train_placeholder_decoder.py
+decoders/

@@ -91,6 +91,11 @@ class TaskState:
     target_y: float | None
     planned_x: float
     planned_y: float
+    # Closed loop only (closed_loop.py)
+    recenter: bool = False  # put the cursor back at the centre on this frame
+    cursorLive: bool = True  # the decoder moves the cursor
+    outcome: str = ""  # set on the frame a trial ends
+    hits: int | None = None  # None in open loop
 
 
 class TaskStateMachine:
@@ -104,6 +109,8 @@ class TaskStateMachine:
     schedule : TrialSchedule
         Target order.
     """
+
+    closedLoop = False
 
     def __init__(self, config: dict, schedule: TrialSchedule) -> None:
         self.config = config

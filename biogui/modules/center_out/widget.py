@@ -68,6 +68,7 @@ class CenterOutWidget(QWidget):
         self._state: TaskState | None = None
         self._cursor = (0.0, 0.0)
         self._lastTrial = 0
+        self._status = ""
 
     # ---------- Geometry ----------
 
@@ -86,6 +87,11 @@ class CenterOutWidget(QWidget):
         self._cursor = cursor
         if state.trial:
             self._lastTrial = state.trial
+        self.update()
+
+    def setStatus(self, text: str) -> None:
+        """A short warning shown in a corner (e.g. no EMG arriving)."""
+        self._status = text
         self.update()
 
     # ---------- Drawing ----------
@@ -147,16 +153,14 @@ class CenterOutWidget(QWidget):
                 rect = QRectF(0, cy + 0.2 * half, self.width(), 0.15 * half)
                 self._text(p, rect, "rest", 18, TEXT_DIM, Qt.AlignHCenter | Qt.AlignTop)
 
-        # Trial counter
+        # Trial counter, with the hits in closed loop
         rect = QRectF(self.rect()).adjusted(16, 16, -16, -16)
-        self._text(
-            p,
-            rect,
-            f"{self._lastTrial} / {self._nTrials}",
-            12,
-            TEXT_DIM,
-            Qt.AlignRight | Qt.AlignBottom,
-        )
+        counter = f"{self._lastTrial} / {self._nTrials}"
+        if state is not None and state.hits is not None:
+            counter += f"   hits {state.hits}"
+        self._text(p, rect, counter, 12, TEXT_DIM, Qt.AlignRight | Qt.AlignBottom)
+        if self._status:
+            self._text(p, rect, self._status, 12, TEXT, Qt.AlignLeft | Qt.AlignBottom)
         p.end()
 
     # ---------- Window ----------

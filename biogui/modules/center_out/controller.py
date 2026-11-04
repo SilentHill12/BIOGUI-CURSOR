@@ -8,6 +8,10 @@ The trigger is set at the start of every segment on all streaming controllers
 recording (see session_log.py). The task stops when it is done, when streaming
 stops, when the app closes, or when its window is closed (Esc).
 
+With "source": "decoded" in the config the loop is closed: each EMG packet goes
+through live_features.py and the decoder (decoder.py), the decoded velocity moves the
+cursor (DecodedSource), and the cursor ends the movement phases (closed_loop.py).
+
 
 Copyright 2026
 
@@ -19,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer
@@ -36,7 +41,9 @@ from PySide6.QtWidgets import (
 from biogui.controllers import MainController
 from biogui.views import MainWindow
 
+from .closed_loop import ClosedLoopStateMachine
 from .config import loadCenterOutConfig
+from .decoder import loadDecoder
 from .runner import TaskRunner
 from .schedule import TrialSchedule
 from .session_log import SessionLogger, fileStamp, sidecarPaths
@@ -46,8 +53,15 @@ from .widget import CenterOutWidget
 
 _logger = logging.getLogger(__name__)
 
+REPO_DIR = Path(__file__).resolve().parents[3]
+
 # Sidecar files go here when no data source records to a file
-FALLBACK_DIR = str(Path(__file__).resolve().parents[3] / "Data")
+FALLBACK_DIR = str(REPO_DIR / "Data")
+
+
+def decoderFile(config: dict) -> str:
+    """The config's decoder path; relative paths are from the repository folder."""
+    return str((REPO_DIR / config["decoder"]["path"]).resolve())
 
 
 class _CenterOutConfigWidget(QWidget):
@@ -110,13 +124,25 @@ class _CenterOutConfigWidget(QWidget):
             else:
                 QMessageBox.critical(self, "Invalid center-out config", err)
             return False
+        if config["source"] == "decoded":
+            try:
+                loadDecoder(decoderFile(config))
+            except ValueError as e:
+                if quiet:
+                    _logger.warning("Invalid decoder in %s: %s", filePath, e)
+                else:
+                    QMessageBox.critical(self, "Invalid decoder", str(e))
+                return False
         self._config = config
         self._configPath = filePath
         self.pathLabel.setText(filePath)
-        sm = TaskStateMachine(config, TrialSchedule(config["nTrials"], config["nTargets"], 0))
-        self.summaryLabel.setText(
-            f"{config['nTrials']} trials, {sm.duration_s / 60:.1f} min, source: {config['source']}"
-        )
+        if config["source"] == "decoded":
+            self.summaryLabel.setText(f"{config['nTrials']} trials, closed loop")
+        else:
+            sm = TaskStateMachine(config, TrialSchedule(config["nTrials"], config["nTargets"], 0))
+            self.summaryLabel.setText(
+                f"{config['nTrials']} trials, {sm.duration_s / 60:.1f} min, source: {config['source']}"
+            )
         self._controller.armTriggers()
         return True
 
@@ -155,6 +181,12 @@ class CenterOutController(QObject):
         self._logger: SessionLogger | None = None
         self._widget: CenterOutWidget | None = None
         self._stopping = False
+
+        # Closed loop
+        self._decoder = None
+        self._liveFeatures = None
+        self._source = None
+        self._emgController = None
 
     @property
     def configWidget(self) -> _CenterOutConfigWidget:
@@ -256,8 +288,12 @@ class CenterOutController(QObject):
         config = self._confWidget.config
 
         schedule = TrialSchedule(config["nTrials"], config["nTargets"], config["seed"])
-        stateMachine = TaskStateMachine(config, schedule)
+        closedLoop = config["source"] == "decoded"
+        stateMachine = (ClosedLoopStateMachine if closedLoop else TaskStateMachine)(config, schedule)
         source = makeSource(config, stateMachine)
+        extra = {}
+        if closedLoop and not self._startDecoding(config, source, extra):
+            return
 
         recordings = self._recordingPaths()
         recordingBase = next(iter(recordings.values()), None)
@@ -265,7 +301,7 @@ class CenterOutController(QObject):
             _logger.warning("No data source records to a file; cursor logs go to %s.", self._fallbackDir)
         csvPath, jsonPath = sidecarPaths(recordingBase, self._fallbackDir, fileStamp())
         self._logger = SessionLogger(
-            csvPath, jsonPath, config, schedule, stateMachine, extra={"recordings": recordings}
+            csvPath, jsonPath, config, schedule, stateMachine, extra={"recordings": recordings, **extra}
         )
         self._runner = TaskRunner(stateMachine, source, self._setTrigger, self._logger)
 
@@ -278,10 +314,57 @@ class CenterOutController(QObject):
         self._onFrame()
         _logger.info("Center-out task started: seed %d, logging to %s", schedule.seed, csvPath)
 
+    # ---------- Closed loop ----------
+
+    def _startDecoding(self, config: dict, source, extra: dict) -> bool:
+        """Load the decoder and listen to the raw EMG. False if that is not possible."""
+        try:
+            self._decoder, self._liveFeatures, bundle = loadDecoder(decoderFile(config))
+        except ValueError as e:
+            QMessageBox.critical(self._confWidget, "Invalid decoder", str(e))
+            return False
+        self._emgController = next(
+            (c for c in self._streamingControllers.values() if "emg" in c.sigInfo and "ts" in c.sigInfo), None
+        )
+        if self._emgController is None:
+            QMessageBox.critical(self._confWidget, "No EMG source",
+                                 "Closed loop needs a data source with 'emg' and 'ts' signals.")
+            return False
+        self._source = source
+        self._emgController.rawSignalsReady.connect(self._onRawSignals)
+        extra["decoder"] = {"file": decoderFile(config), "kind": bundle["kind"], "channels": bundle["channels"],
+                            "features": self._liveFeatures.spec, "trained_on": bundle.get("trained_on")}
+        return True
+
+    def _stopDecoding(self) -> None:
+        if self._emgController is not None:
+            self._emgController.rawSignalsReady.disconnect(self._onRawSignals)
+        self._emgController = self._decoder = self._liveFeatures = self._source = None
+
+    def _onRawSignals(self, signals: list) -> None:
+        """Each packet: features, then decoded velocity for the cursor."""
+        if self._liveFeatures is None or self._runner is None:
+            return
+        data = {s.sigName: s for s in signals}
+        started = time.perf_counter()
+        for window in self._liveFeatures.process(data["emg"].data, data["ts"].data):
+            if window.x is None:
+                continue
+            velocity = self._decoder.predict(window.x)
+            self._source.setVelocity(*velocity)
+            now = time.perf_counter()
+            if self._logger is not None:
+                self._logger.logDecoder(now, time.time() * 1000, data["emg"].acq_ts, window.device_ts_us,
+                                        velocity, (now - started) * 1000)
+
     def _onFrame(self) -> None:
         if self._runner is None:
             return
         state, cursor = self._runner.tick()
+        if self._liveFeatures is not None and state.kind != "start":
+            self._liveFeatures.finishCalibration()
+            if self._widget is not None:
+                self._widget.setStatus("" if self._liveFeatures.calibrated else "waiting for EMG")
         if self._widget is not None:
             self._widget.setFrame(state, cursor)
         if self._runner.done:
@@ -289,6 +372,7 @@ class CenterOutController(QObject):
             self._frameTimer.stop()
             self._runner.stop("completed")
             self._runner = None
+            self._stopDecoding()
 
     def stopTask(self, reason: str) -> None:
         """Stop the task, close its window and set the trigger back to 0."""
@@ -300,6 +384,7 @@ class CenterOutController(QObject):
             if self._runner is not None:
                 self._runner.stop(reason)
                 self._runner = None
+            self._stopDecoding()
             if self._widget is not None:
                 widget, self._widget = self._widget, None
                 widget.close()

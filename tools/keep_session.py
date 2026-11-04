@@ -89,6 +89,9 @@ def main() -> None:
     if not os.path.exists(csvPath):
         fail(f"frame log not found: {csvPath}")
     files.append(csvPath)
+    decoderPath = csvPath.replace("cursor_log_", "cursor_decoder_")
+    if os.path.exists(decoderPath):  # closed-loop sessions
+        files.append(decoderPath)
 
     recordings = session.get("recordings", {})
     if not recordings:

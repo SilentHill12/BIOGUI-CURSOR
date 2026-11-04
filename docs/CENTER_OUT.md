@@ -112,9 +112,47 @@ python -m pytest tests -q
 python tools/center_out_timing_run.py --config configs/center_out_8.json --offscreen
 ```
 
-## Closing the loop later
+## Closed loop
 
-Write `DecodedSource.position(t)` in `sources.py`, add `"decoded"` to the allowed sources in `config.py` and to
-`makeSource`. Hit/miss, hold tolerance and timeout go in the runner, with `holdTolerance` / `reachTimeout_ms` in the
-config and the `outcome` column in the log. A mid-session break is one more segment kind in
-`TaskStateMachine._buildTimeline`.
+Set `"source": "decoded"` in the config (example: `configs/center_out_closed_loop.json`). Each EMG packet then goes
+through causal features and a decoder, the decoded velocity moves the cursor, and the cursor ends the movement phases.
+
+| piece | file | what it does |
+|---|---|---|
+| raw EMG | `StreamingController.rawSignalsReady` | unfiltered packets, as written to the `.bio` |
+| features | `live_features.py` | skips the first packet, fills dropouts, filters, 200 ms windows every 50 ms, one scale from the START screen and one running level; also used for training, so a decoder sees what it was trained on |
+| decoder | `decoder.py` | a JSON file with the model, its channels and feature settings; `predict()` gives (vx, vy) |
+| cursor | `DecodedSource` in `sources.py` | integrates velocity at the display rate; `gain`, `deadZone` and `smoothing` in the config |
+| task | `closed_loop.py` | same phases and trigger codes as open loop; `holdTolerance` and `reachTimeout_ms` in the config |
+
+**Config vs decoder settings.** Gain, dead zone and smoothing can be changed in the config at any time. Window length
+and history are part of the decoder file, because they must match training.
+
+**Adding a decoder (MLP, CNN):** write a `Decoder` subclass with `predict()` and add it to `DECODER_KINDS` in
+`decoder.py`. Nothing else changes. Decoding runs on BIOGUI's main thread, so `predict()` must be fast; the decoder
+log's `process_ms` column shows the time per packet.
+
+**Task timing.** The cursor is frozen at the center during hold-center, cue and rest, and moves in the other phases. A
+trial's outcome is `hit`, `timeout_reach` or `timeout_return`. The START screen calibrates the decoder, so it has to
+last at least 10 s, and the subject should rest during it.
+
+**Testing without a headset:**
+
+```bash
+python tools/align_session.py sessions/<subject>/<stamp>
+```
+```bash
+python tools/train_placeholder_decoder.py sessions/<subject>/<stamp> --drop-channels 2 6 7 --out decoders/placeholder_subject1.json
+```
+```bash
+python tools/replay_closed_loop.py sessions/<subject>/<stamp> --config configs/center_out_closed_loop.json --trials 4
+```
+
+The replay sends a recording's packets through the real module and checks that live and direct decoder outputs match.
+It tests the plumbing only: nobody is responding to the cursor, so expect mostly timeouts.
+
+**What gets written:** the usual frame log and session file (now with `trials`, `decoder`, `decoded_vx/vy`), plus
+`<recording>_cursor_decoder_<stamp>.csv` with one row per decoder output. `keep_session.py` keeps it too;
+`align_session.py` doesn't support closed-loop sessions yet.
+
+A mid-session break is one more segment kind in `TaskStateMachine._buildTimeline`.

@@ -29,8 +29,16 @@ Optional keys:
   next to BIOGUI's traces, like the teleprompter);
 - "windowSize": side of the floating window in pixels (default 700);
 - "stayOnTop": keep the floating window above BIOGUI (default true);
-- "holdTolerance", "reachTimeout_ms": reserved for the closed loop, must be
-  null for now.
+- closed loop only ("source": "decoded"; all three required there, and absent or
+  null otherwise):
+  - "decoder": {"path": decoder JSON, relative paths from the repository folder,
+    "gain": multiplies decoded velocity, "deadZone": speeds below it count as zero,
+    "smoothing": moving average over this many decoder outputs};
+  - "holdTolerance": how close counts as on the target or centre (workspace units);
+  - "reachTimeout_ms": time allowed for the reach, and separately for the return.
+  In closed loop, phases_ms.moveOut and moveBack are unused; the cursor ends those
+  phases. start_ms must be at least 10000: the START screen calibrates the decoder's
+  scale, and the headset takes several seconds to start sending.
 
 "targetSize" and "cursorSize" are radii. Pure Python, no Qt.
 
@@ -69,8 +77,10 @@ _OPTIONAL = {
     "stayOnTop": True,
     "holdTolerance": None,
     "reachTimeout_ms": None,
+    "decoder": None,
 }
-_SOURCES = ("scripted",)
+_SOURCES = ("scripted", "decoded")
+MIN_DECODED_START_MS = 10000
 
 
 def _isInt(x) -> bool:
@@ -126,10 +136,7 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
     if seed is not None and (not _isInt(seed) or seed < 0):
         return None, "'seed' must be null or a non-negative integer."
     if config["source"] not in _SOURCES:
-        return None, (
-            f"'source' must be one of: {', '.join(_SOURCES)}. "
-            "The decoded (closed-loop) source is not built yet."
-        )
+        return None, f"'source' must be one of: {', '.join(_SOURCES)}."
 
     out = dict(config)
     out["phases_ms"] = dict(phases)
@@ -147,10 +154,34 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
             return None, f"'{key}' must be true or false."
     if not _isInt(out["windowSize"]) or out["windowSize"] < 200:
         return None, "'windowSize' must be an integer >= 200 (pixels)."
-    for key in ("holdTolerance", "reachTimeout_ms"):
+    if out["source"] == "decoded":
+        return _validateClosedLoop(out)
+    for key in ("holdTolerance", "reachTimeout_ms", "decoder"):
         if out[key] is not None:
-            return None, f"'{key}' is reserved for the closed loop and must be null for now."
+            return None, f"'{key}' is for the closed loop (\"source\": \"decoded\") and must be null here."
 
+    return out, ""
+
+
+def _validateClosedLoop(out: dict) -> tuple[dict | None, str]:
+    tol = out["holdTolerance"]
+    if not _isNumber(tol) or not 0 < tol <= 1:
+        return None, "Closed loop needs 'holdTolerance' between 0 and 1."
+    if not _isInt(out["reachTimeout_ms"]) or out["reachTimeout_ms"] <= 0:
+        return None, "Closed loop needs 'reachTimeout_ms', a positive integer (milliseconds)."
+    if out["start_ms"] < MIN_DECODED_START_MS:
+        return None, f"Closed loop needs 'start_ms' >= {MIN_DECODED_START_MS}, to calibrate the decoder."
+    d = out["decoder"]
+    if not isinstance(d, dict) or set(d) != {"path", "gain", "deadZone", "smoothing"}:
+        return None, "Closed loop needs 'decoder' with exactly: path, gain, deadZone, smoothing."
+    if not isinstance(d["path"], str) or not d["path"]:
+        return None, "'decoder.path' must be a file path."
+    if not _isNumber(d["gain"]) or d["gain"] <= 0:
+        return None, "'decoder.gain' must be a positive number."
+    if not _isNumber(d["deadZone"]) or d["deadZone"] < 0:
+        return None, "'decoder.deadZone' must be a non-negative number."
+    if not _isInt(d["smoothing"]) or d["smoothing"] < 1:
+        return None, "'decoder.smoothing' must be a positive integer."
     return out, ""
 
 
