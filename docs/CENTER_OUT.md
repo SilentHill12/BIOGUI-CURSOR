@@ -151,6 +151,16 @@ python tools/replay_closed_loop.py sessions/<subject>/<stamp> --config configs/c
 The replay sends a recording's packets through the real module and checks that live and direct decoder outputs match.
 It tests the plumbing only: nobody is responding to the cursor, so expect mostly timeouts.
 
+For the whole app with no headset, `tools/fake_gapwatch.py` streams a recording to BIOGUI's TCP port in the headset's
+byte format. Start BIOGUI, press Start streaming, then:
+
+```bash
+python tools/fake_gapwatch.py sessions/subject0/2026-10-29_14-51-18
+```
+
+**Choosing a decoder:** set `decoder.path` in the config, then load that config with **Browse config**. One config per
+decoder is the simplest way to switch.
+
 **What gets written:** the usual frame log and session file (now with `trials`, `decoder`, `decoded_vx/vy`), plus
 `<recording>_cursor_decoder_<stamp>.csv` with one row per decoder output. `keep_session.py` keeps it too;
 `align_session.py` doesn't support closed-loop sessions yet.
