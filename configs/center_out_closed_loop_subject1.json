@@ -11,7 +11,7 @@
   "seed": null,
   "source": "decoded",
   "instruction": "Rest your tongue until the trials start, then move the blue dot to the target.",
-  "decoder": {"path": "models/cnn_subject1_2026-11-04_16-42-58.pt", "gain": 1.0, "deadZone": 0, "smoothing": 1},
+  "decoder": {"path": "models/cnn_subject1_2026-11-05_15-39-36.pt", "gain": 1.0, "deadZone": 0, "smoothing": 1},
   "holdTolerance": 0.12,
   "reachTimeout_ms": 10000
 }
