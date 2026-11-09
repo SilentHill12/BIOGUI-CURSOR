@@ -31,10 +31,25 @@ Then:
 
 `configs/center_out_test.json` is a 20 s version (8 short trials) for checking the setup.
 
+## Four targets, idle trials and the clench
+
+`configs/center_out_4.json` (**Browse config**) has four targets, 1 right, 2 up, 3 left, 4 down, and two additions.
+Either one can be used on its own, in open loop only:
+
+- **Idle trials** (`"idleTrials": true`): each shuffled block has one idle trial per four reaches, so use a multiple of
+  5 for `nTrials`. The timing is a reach's without the clench. The cursor stays at the center, and IDLE shows from the
+  cue until the end of the return phase. The subject keeps their tongue still. The target code is 9.
+- **Clench** (`"clench"` in `phases_ms`): after the target hold, the target and a ring around it turn magenta and
+  CLENCH shows, for this long. Then the return plays. The phase code is 7, although it comes fifth: 1, 2, 3, 4, 7, 5, 6.
+  That way 5 and 6 mean the same in every session. Idle trials have no clench.
+
+Both are ordinary labels for `align_session.py` and `segment_session.py`. In training, the planned velocity is zero
+during idle trials and the clench, so the decoder learns that neither should move the cursor.
+
 ## What gets recorded
 
 - **Trigger** (in the `.bio`): `0` on the START screen and after the end, `trial*100 + target*10 + phase` during
-  trials (trial 1-64, target 1-8 counterclockwise from the right, phase 1-6), `-999` during rests. It is set at the
+  trials (target counterclockwise from the right, or 9 for idle; phase 1-6, or 7 for the clench), `-999` during rests. It is set at the
   start of every segment, within one display frame.
 - **`<recording>_cursor_log_<stamp>.csv`**, next to the `.bio`: one row per frame (~60 Hz) with `t_perf`, `t_wall`
   (Unix ms), `segment`, `trial`, `target`, `phase`, `trigger`, `cursor_x/y` (shown), `target_x/y`, `planned_x/y`,
@@ -133,8 +148,40 @@ and history are part of the decoder file, because they must match training.
 log's `process_ms` column shows the time per packet.
 
 **Task timing.** The cursor is frozen at the center during hold-center, cue and rest, and moves in the other phases. A
-trial's outcome is `hit`, `timeout_reach` or `timeout_return`. The START screen calibrates the decoder, so it has to
-last at least 10 s, and the subject should rest during it.
+trial's outcome is `hit` (target and return), `timeout_reach` or `timeout_return`. Target hits and returns are counted
+apart: the screen shows `hits` (target reached and held, so `timeout_return` trials count) and `returns` (also back to
+the center and held), and each trial in the session file has `target_hit`, `returned`, `reach_ms` and `return_ms`.
+The START screen calibrates the decoder, so it has to last at least 10 s, and the subject should rest during it.
+
+**CNN feature settings.** A CNN checkpoint (`analysis/decoder_quickstart.py --save-model`) stores its filters
+(`--highpass`, `--lowpass`, `--harmonics`) and whether it uses channel ratios (`--ratios`: each channel's log envelope
+minus the mean over channels, which removes overall loudness). The live features read them from the checkpoint; older
+checkpoints load with the defaults (20 Hz high-pass, 8 notches, no ratios).
+
+**Daily calibration (fine-tuning).** A model from another day decodes poorly until it is calibrated on that day's EMG.
+Before a closed-loop run, with the headset on:
+
+1. Load `configs/center_out_4_calibration_subject0.json` in the Center-out task panel and record it (16 trials, 4 per
+   direction, about 3 minutes, open loop), same mapping as the model.
+2. When the DONE screen shows, press Stop streaming. BIOGUI then fine-tunes in the background (GPU if there is one,
+   under a minute) and shows progress and the check in the panel. When it says "ready for the closed loop", the
+   closed-loop config, already pointing at the new model, is loaded: start streaming again for the closed loop.
+
+The config's `"finetune"` section says what to fine-tune: `{"subject", "from" (the starting model), "closedLoopConfig"}`.
+For another subject, copy the file and change these three. A calibration stopped before the end does not fine-tune,
+and the task will not start while a fine-tune is still running. If it fails, the panel says so and the closed-loop
+config is left as it was.
+
+The same, by hand (what the panel runs):
+
+```bash
+python tools/finetune_session.py Data/<folder>/<prefix>cursor_session_<stamp>.json --subject subject0 --from models/cnn_subject0_2026-11-08_two_sessions.pt --config configs/center_out_closed_loop_subject0.json
+```
+
+It keeps the calibration in `sessions/<subject>/<stamp>`, aligns it, prints a check (each 8-trial block scored by a
+model fine-tuned on the other: as is, re-standardized only, fine-tuned), saves `models/<model>_ft_<stamp>.pt`, and
+changes only the decoder path in the config. Fine-tuning re-standardizes each channel with the calibration's mean and SD
+and trains all weights a little further. Then run the closed loop as usual.
 
 **Testing without a headset:**
 

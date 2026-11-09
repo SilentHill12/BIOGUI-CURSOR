@@ -12,6 +12,11 @@ With "source": "decoded" in the config the loop is closed: each EMG packet goes
 through live_features.py and the decoder (decoder.py), the decoded velocity moves the
 cursor (DecodedSource), and the cursor ends the movement phases (closed_loop.py).
 
+A config with "finetune" is a calibration: once it has run to the end and streaming
+stops (the .bio is written by then), tools/finetune_session.py runs in a separate
+process. The panel shows its progress, and when it succeeds the closed-loop config it
+updated is loaded in the panel, ready for the next streaming.
+
 
 Copyright 2026
 
@@ -23,10 +28,11 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -80,11 +86,14 @@ class _CenterOutConfigWidget(QWidget):
         self.pathLabel = QLabel("No config loaded", self.groupBox)
         self.pathLabel.setWordWrap(True)
         self.summaryLabel = QLabel("", self.groupBox)
+        self.statusLabel = QLabel("", self.groupBox)  # calibration / fine-tuning progress
+        self.statusLabel.setWordWrap(True)
 
         boxLayout = QVBoxLayout(self.groupBox)
         boxLayout.addWidget(self.browseButton)
         boxLayout.addWidget(self.pathLabel)
         boxLayout.addWidget(self.summaryLabel)
+        boxLayout.addWidget(self.statusLabel)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.groupBox)
@@ -110,6 +119,9 @@ class _CenterOutConfigWidget(QWidget):
     @property
     def configPath(self) -> str:
         return self._configPath
+
+    def setStatus(self, text: str) -> None:
+        self.statusLabel.setText(text)
 
     def setEnabledChecked(self, checked: bool) -> None:
         """Tick or untick the box from code, with the same effect as clicking it."""
@@ -137,11 +149,13 @@ class _CenterOutConfigWidget(QWidget):
         self._configPath = filePath
         self.pathLabel.setText(filePath)
         if config["source"] == "decoded":
-            self.summaryLabel.setText(f"{config['nTrials']} trials, closed loop")
+            self.summaryLabel.setText(f"{config['nTrials']} trials, closed loop, decoder "
+                                      f"{Path(config['decoder']['path']).name}")
         else:
-            sm = TaskStateMachine(config, TrialSchedule(config["nTrials"], config["nTargets"], 0))
+            sm = TaskStateMachine(config, TrialSchedule(config["nTrials"], config["nTargets"], 0, config["idleTrials"]))
             self.summaryLabel.setText(
                 f"{config['nTrials']} trials, {sm.duration_s / 60:.1f} min, source: {config['source']}"
+                + (", then fine-tunes" if config["finetune"] else "")
             )
         self._controller.armTriggers()
         return True
@@ -187,6 +201,12 @@ class CenterOutController(QObject):
         self._liveFeatures = None
         self._source = None
         self._emgController = None
+
+        # Calibration, then fine-tuning
+        self._pendingFinetune: tuple[str, dict] | None = None  # (session JSON, finetune settings)
+        self._finetuneProc: QProcess | None = None
+        self._finetuneLines: list[str] = []
+        self._finetuneSettings: dict | None = None
 
     @property
     def configWidget(self) -> _CenterOutConfigWidget:
@@ -286,8 +306,13 @@ class CenterOutController(QObject):
         if not self._confWidget.enabled or self._runner is not None:
             return
         config = self._confWidget.config
+        if self.finetuning:
+            self._confWidget.setStatus("Fine-tuning is still running: task not started. Stop streaming and wait.")
+            _logger.warning("Fine-tuning still running; center-out task not started.")
+            return
+        self._pendingFinetune = None
 
-        schedule = TrialSchedule(config["nTrials"], config["nTargets"], config["seed"])
+        schedule = TrialSchedule(config["nTrials"], config["nTargets"], config["seed"], config["idleTrials"])
         closedLoop = config["source"] == "decoded"
         stateMachine = (ClosedLoopStateMachine if closedLoop else TaskStateMachine)(config, schedule)
         source = makeSource(config, stateMachine)
@@ -373,6 +398,12 @@ class CenterOutController(QObject):
             self._runner.stop("completed")
             self._runner = None
             self._stopDecoding()
+            finetune = self._confWidget.config.get("finetune")
+            if finetune and self._logger is not None:
+                self._pendingFinetune = (self._logger.jsonPath, dict(finetune))
+                self._confWidget.setStatus("Calibration done. Stop streaming to start fine-tuning.")
+                if self._widget is not None:
+                    self._widget.setStatus("calibration done: stop streaming to fine-tune")
 
     def stopTask(self, reason: str) -> None:
         """Stop the task, close its window and set the trigger back to 0."""
@@ -398,9 +429,82 @@ class CenterOutController(QObject):
 
     def _onStreamingStopped(self) -> None:
         self.stopTask("streaming stopped")
+        if self._pendingFinetune is not None:
+            jsonPath, settings = self._pendingFinetune
+            self._pendingFinetune = None
+            self.startFinetune(jsonPath, settings)
 
     def _onAppClosed(self) -> None:
         self.stopTask("app closed")
+        if self.finetuning:
+            self._finetuneProc.kill()
+            self._finetuneProc.waitForFinished(3000)
 
     def _onWidgetClosed(self) -> None:
         self.stopTask("window closed")
+
+
+    # ---------- Fine-tuning after a calibration ----------
+
+    @property
+    def finetuning(self) -> bool:
+        return self._finetuneProc is not None and self._finetuneProc.state() != QProcess.NotRunning
+
+    def finetuneCommand(self, jsonPath: str, settings: dict) -> list[str]:
+        """Arguments for tools/finetune_session.py (run with this Python, from the repository folder)."""
+        return [str(REPO_DIR / "tools" / "finetune_session.py"), jsonPath, "--subject", settings["subject"],
+                "--from", settings["from"], "--config", settings["closedLoopConfig"]]
+
+    def startFinetune(self, jsonPath: str, settings: dict) -> None:
+        """Run the fine-tuning of a finished calibration in a separate process."""
+        if self.finetuning:
+            return
+        proc = QProcess(self)
+        proc.setWorkingDirectory(str(REPO_DIR))
+        proc.setProcessChannelMode(QProcess.MergedChannels)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONUNBUFFERED", "1")  # progress lines as they come
+        proc.setProcessEnvironment(env)
+        proc.readyReadStandardOutput.connect(self._onFinetuneOutput)
+        proc.finished.connect(self._onFinetuneFinished)
+        proc.errorOccurred.connect(self._onFinetuneError)
+        self._finetuneProc, self._finetuneLines, self._finetuneSettings = proc, [], settings
+        self._confWidget.setStatus(f"Fine-tuning {Path(settings['from']).name} on the calibration... "
+                                   "Wait before starting the closed loop.")
+        _logger.info("Fine-tuning: %s", " ".join(self.finetuneCommand(jsonPath, settings)))
+        proc.start(sys.executable, self.finetuneCommand(jsonPath, settings))
+
+    def _onFinetuneOutput(self) -> None:
+        if self._finetuneProc is None:
+            return
+        text = bytes(self._finetuneProc.readAllStandardOutput()).decode("utf-8", "replace")
+        for line in text.splitlines():
+            if line.strip() and "Warning" not in line:
+                self._finetuneLines.append(line.rstrip())
+                _logger.info("finetune: %s", line.rstrip())
+                self._confWidget.setStatus("Fine-tuning... " + line.strip()[:120])
+
+    def _onFinetuneError(self, error) -> None:
+        if error == QProcess.FailedToStart:
+            self._confWidget.setStatus(f"Fine-tuning could not start ({sys.executable}).")
+            self._finetuneProc = None
+
+    def _onFinetuneFinished(self, exitCode: int, exitStatus) -> None:
+        self._onFinetuneOutput()
+        settings, lines = self._finetuneSettings, self._finetuneLines
+        self._finetuneProc = None
+        if exitCode != 0 or exitStatus != QProcess.NormalExit:
+            tail = "\n".join(lines[-8:]) or "(no output)"
+            self._confWidget.setStatus(f"Fine-tuning failed (exit {exitCode}); the closed-loop config is unchanged.")
+            QMessageBox.warning(self._confWidget, "Fine-tuning failed", tail)
+            return
+        check = [ln.strip() for ln in lines if ln.strip().startswith(("as is", "re-standardized", "fine-tuned"))]
+        saved = next((ln for ln in lines if ln.startswith("saved ")), "")
+        path = settings["closedLoopConfig"]
+        loaded = self._confWidget.loadConfig(path if os.path.isabs(path) else str(REPO_DIR / path))
+        status = ["Fine-tuned. " + saved[len("saved "):]]
+        if check:
+            status.append("Check (±45°, ±22.5°, reach trials): " + "; ".join(" ".join(c.split()) for c in check))
+        status.append(f"Loaded {Path(path).name}: ready for the closed loop." if loaded
+                      else f"Could not load {path}.")
+        self._confWidget.setStatus("\n".join(status))

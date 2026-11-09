@@ -11,11 +11,14 @@ Each packet (raw, as written to the .bio):
    linear interpolation in raw units, along with any corrupt samples right after them
    (same rules as biogui_realtime's GapFiller), so the filters and windows stay on
    the true time base;
-3. forward-only high-pass and 60 Hz-harmonic notches;
+3. forward-only high-pass, optional low-pass, and 60 Hz-harmonic notches;
 4. RMS over the last `win_s`, every `step_s`;
 5. one global scale: the median RMS over all kept channels during calibration (the
    START screen), and one running level: an exponential average of the mean envelope.
-   Both divide all channels alike, so relative channel amplitude is kept.
+   Both divide all channels alike, so relative channel amplitude is kept;
+6. optionally ("ratios", with "log_inputs"): after the log, subtract the mean over
+   channels, so the input is each channel relative to all of them and overall
+   loudness drops out.
 
 Pure Python + numpy/scipy, no Qt.
 
@@ -43,11 +46,13 @@ DEFAULT_SPEC = {
     "win_s": 0.2,
     "step_s": 0.05,
     "highpass_hz": 20.0,
+    "lowpass_hz": None,  # optional 4th-order low-pass
     "notch_hz": 60.0,
     "n_harmonics": 8,
     "level_tau_s": 30.0,
     "history": 0,  # previous windows stacked after the current one
     "log_inputs": False,  # log of the normalized envelopes (e.g. for an MLP)
+    "ratios": False,  # with log_inputs: subtract the mean over channels (log of channel / geometric mean)
     "input_mean": 0.0,  # ONE mean and ONE std over all channels, applied after the log
     "input_std": 1.0,
 }
@@ -82,7 +87,11 @@ class LiveFeatures:
         self._winN = int(round(self.spec["win_s"] * fs))
         self._stepN = int(round(self.spec["step_s"] * fs))
 
+        if self.spec["ratios"] and not self.spec["log_inputs"]:
+            raise ValueError("channel ratios need log_inputs")
         sections = [butter(4, self.spec["highpass_hz"], btype="highpass", fs=fs, output="sos")]
+        if self.spec["lowpass_hz"]:
+            sections.append(butter(4, self.spec["lowpass_hz"], btype="lowpass", fs=fs, output="sos"))
         for h in range(1, self.spec["n_harmonics"] + 1):
             f0 = self.spec["notch_hz"] * h
             if f0 < fs / 2 - 1:
@@ -192,7 +201,10 @@ class LiveFeatures:
         a = self.spec["step_s"] / self.spec["level_tau_s"]
         self._level = (1 - a) * self._level + a * float(env.mean())
         if self.spec["log_inputs"]:
-            current = (np.log(np.maximum(current, 1e-9)) - self.spec["input_mean"]) / self.spec["input_std"]
+            current = np.log(np.maximum(current, 1e-9))
+            if self.spec["ratios"]:
+                current = current - current.mean()
+            current = (current - self.spec["input_mean"]) / self.spec["input_std"]
         n = self.spec["history"]
         previous = list(self._history)
         padded = previous + [previous[-1] if previous else current] * (n - len(previous))

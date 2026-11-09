@@ -18,7 +18,9 @@ writes the report and the held-out predictions to Data/analysis/<subject>_<stamp
 analysis/plot_trajectories.py --models ridge MLP CNN), and the MLP and CNN loss curves
 per fold (losses_quickstart.npz; plot with analysis/plot_losses.py). --save-model PATH then
 trains the CNN on all blocks used and saves a checkpoint (weights, architecture,
-normalization, feature and label settings); load it with loadCnn().
+normalization, feature and label settings); load it with loadCnn(). --save-mlp PATH does
+the same for the MLP. Inputs are standardized per channel, unless --shared-norm gives all
+channels one mean and one SD, which keeps their relative amplitude.
 
 The CNN class is a causal 1-D CNN over time: it sees log envelopes as (B, C, T)
 sequences (no stacked history; its kernels provide the history) and outputs (B, 2, T).
@@ -54,6 +56,7 @@ class MLP(nn.Module):
 
     def __init__(self, nIn: int, nHidden: int = 32):
         super().__init__()
+        self.config = dict(nIn=nIn, nHidden=nHidden)
         self.net = nn.Sequential(
             nn.Linear(nIn, nHidden), nn.Tanh(),
             nn.Linear(nHidden, nHidden), nn.Tanh(),
@@ -109,14 +112,17 @@ def pickDevice() -> torch.device:
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-def fitMlp(Xtr, Ytr, Xte, Yte, epochs, device):
+def fitMlp(Xtr, Ytr, Xte, Yte, epochs, device, sharedNorm=False):
     """
     Train on standardized inputs/targets (training statistics only); return predictions for
     Xte and the loss after each epoch, (epochs, 2): training and held-out MSE in standardized
-    units, both in eval mode. The held-out loss is for plotting only, never for choices.
+    units, both in eval mode. The held-out loss is for plotting only, never for choices. Also
+    returns what a checkpoint needs: the trained model and the normalization statistics.
     """
     torch.manual_seed(SEED)
     mu, sd = Xtr.mean(0), Xtr.std(0) + 1e-8
+    if sharedNorm:
+        mu, sd = np.full_like(mu, Xtr.mean()), np.full_like(sd, Xtr.std() + 1e-8)
     ymu, ysd = Ytr.mean(0), Ytr.std(0) + 1e-8
     toT = lambda A: torch.tensor(A, dtype=torch.float32, device=device)
     X, Y, Xt, Yt = toT((Xtr - mu) / sd), toT((Ytr - ymu) / ysd), toT((Xte - mu) / sd), toT((Yte - ymu) / ysd)
@@ -134,8 +140,20 @@ def fitMlp(Xtr, Ytr, Xte, Yte, epochs, device):
         model.eval()
         with torch.no_grad():
             losses.append([nn.functional.mse_loss(model(A), B).item() for A, B in ((X, Y), (Xt, Yt))])
+    stats = {"mu": mu, "sd": sd, "ymu": ymu, "ysd": ysd}
     with torch.no_grad():
-        return model(Xt).cpu().numpy() * ysd + ymu, np.array(losses)
+        return model(Xt).cpu().numpy() * ysd + ymu, np.array(losses), (model, stats)
+
+
+def logInputs(env, ratios=False, tau_s=30.0):
+    """
+    Model inputs per window, (nWin, C): log(rms / running level). With ratios, minus the
+    mean over channels at each window, i.e. the log of each channel over the geometric
+    mean of all of them, which removes overall loudness and keeps the pattern across
+    channels. The live features (live_features.py, "ratios") compute the same.
+    """
+    L = np.log(env.rms / running_level(env, tau_s)[:, None])
+    return L - L.mean(1, keepdims=True) if ratios else L
 
 
 def blockSequences(env, F, Y, m):
@@ -166,7 +184,7 @@ def cutCrops(seqs, crop, g):
     return out
 
 
-def fitCnn(train, test, epochs, crop, device):
+def fitCnn(train, test, epochs, crop, device, sharedNorm=False):
     """
     Train on standardized (C, T) sequences (training statistics only, per channel for
     inputs); loss on scored windows only. Returns predictions (nScored, 2) for each test
@@ -178,7 +196,9 @@ def fitCnn(train, test, epochs, crop, device):
     torch.manual_seed(SEED)
     Xall = np.hstack([X for X, _, _ in train])
     mu, sd = Xall.mean(1, keepdims=True), Xall.std(1, keepdims=True) + 1e-8
-    Yall = np.hstack([Y[:, M] for _, Y, M in train])
+    if sharedNorm:
+        mu, sd = np.full_like(mu, Xall.mean()), np.full_like(sd, Xall.std() + 1e-8)
+    Yall =np.hstack([Y[:, M] for _, Y, M in train])
     ymu, ysd = Yall.mean(1, keepdims=True), Yall.std(1, keepdims=True) + 1e-8
     toT = lambda A: torch.tensor(A, dtype=torch.float32, device=device)
     seqs = [(toT((X - mu) / sd), toT((Y - ymu) / ysd), toT(M)) for X, Y, M in train]  # mask as float, so it pads
@@ -213,6 +233,43 @@ def fitCnn(train, test, epochs, crop, device):
     return preds, np.array(losses), (model, stats)
 
 
+FINETUNE_LR = 3e-4
+
+
+def finetuneCnn(checkpoint, train, test, epochs, crop, device, lr=FINETUNE_LR):
+    """
+    Fine-tune a saved CNN (a --save-model checkpoint dict) on new (C, T) sequences, e.g. a
+    short calibration session from another day. Inputs are re-standardized with the new
+    data's mean and SD per channel; outputs keep the checkpoint's scale (ymu, ysd). All
+    weights are trained, with a smaller step than fitCnn. Returns predictions (nScored, 2)
+    for each test sequence and (model, stats) as fitCnn does.
+    """
+    torch.manual_seed(SEED)
+    model = CNN(**checkpoint["cnn_config"]).to(device)
+    model.load_state_dict(checkpoint["state_dict"])
+    Xall = np.hstack([X for X, _, _ in train])
+    mu, sd = Xall.mean(1, keepdims=True), Xall.std(1, keepdims=True) + 1e-8
+    ymu = np.asarray(checkpoint["ymu"], dtype=np.float64)[:, None]
+    ysd = np.asarray(checkpoint["ysd"], dtype=np.float64)[:, None]
+    toT = lambda A: torch.tensor(A, dtype=torch.float32, device=device)
+    seqs = [(toT((X - mu) / sd), toT((Y - ymu) / ysd), toT(M)) for X, Y, M in train]
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-3)
+    g = torch.Generator().manual_seed(SEED)
+    for _ in range(epochs):
+        model.train()
+        crops = cutCrops(seqs, crop, g)
+        for idx in torch.randperm(len(crops), generator=g).split(16):
+            X, Y, M = (torch.stack(z) for z in zip(*(crops[i] for i in idx)))
+            opt.zero_grad()
+            ((model(X) - Y) ** 2).mean(1)[M > 0].mean().backward()
+            opt.step()
+    model.eval()
+    with torch.no_grad():
+        preds = [model(toT((X - mu) / sd)[None])[0].cpu().numpy()[:, M].T * ysd.T + ymu.T for X, _, M in test]
+    stats = {"mu": mu[:, 0], "sd": sd[:, 0], "ymu": ymu[:, 0], "ysd": ysd[:, 0]}
+    return preds, (model, stats)
+
+
 def loadCnn(path, device="cpu"):
     """
     Load a checkpoint written by --save-model. Returns (model in eval mode, checkpoint dict).
@@ -222,6 +279,18 @@ def loadCnn(path, device="cpu"):
     """
     ckpt = torch.load(path, map_location=device)
     model = CNN(**ckpt["cnn_config"]).to(device)
+    model.load_state_dict(ckpt["state_dict"])
+    return model.eval(), ckpt
+
+
+def loadMlp(path, device="cpu"):
+    """
+    Load a checkpoint written by --save-mlp. Returns (model in eval mode, checkpoint dict).
+    To decode: x = (log(rms / running level), current window plus features["history"]
+    previous ones - mu) / sd, shape (n, nIn); the velocity is model(x) * ysd + ymu, (n, 2).
+    """
+    ckpt = torch.load(path, map_location=device)
+    model = MLP(**ckpt["mlp_config"]).to(device)
     model.load_state_dict(ckpt["state_dict"])
     return model.eval(), ckpt
 
@@ -240,17 +309,27 @@ def main() -> None:
     p.add_argument("--out", help="output folder (default Data/analysis/<subject>_<stamp>_velocity)")
     p.add_argument("--save-model", metavar="PATH",
                    help="after scoring, train the CNN on all blocks used and save a checkpoint (.pt) here")
+    p.add_argument("--save-mlp", metavar="PATH",
+                   help="after scoring, train the MLP on all blocks used and save a checkpoint (.pt) here")
+    p.add_argument("--highpass", type=float, default=20.0, help="high-pass cutoff (Hz)")
+    p.add_argument("--lowpass", type=float, help="low-pass cutoff (Hz); default none")
+    p.add_argument("--harmonics", type=int, default=8, help="number of 60 Hz harmonics notched (below Nyquist)")
+    p.add_argument("--ratios", action="store_true",
+                   help="channel ratios: subtract the mean over channels from the log envelopes at each window")
+    p.add_argument("--shared-norm", action="store_true",
+                   help="standardize inputs with one mean and one SD over all channels, not per channel")
     args = p.parse_args()
 
     device = pickDevice()
     torch.manual_seed(SEED)
     np.random.seed(SEED)
-    env = compute_envelopes(args.aligned, args.drop_channels, win_s=0.2, causal=True)
-    F = env.rms / running_level(env, 30.0)[:, None]
-    X = stack_history(np.log(F), HISTORY)  # current + 3 previous windows
+    env = compute_envelopes(args.aligned, args.drop_channels, win_s=0.2, causal=True, highpass_hz=args.highpass,
+                            n_harmonics=args.harmonics, lowpass_hz=args.lowpass)
+    L = logInputs(env, args.ratios)
+    X = stack_history(L, HISTORY)  # current + 3 previous windows
     m = (env.kind == KIND_TRIAL) & (args.include_block1 | (env.block != 0))
     Yfull = velocity(env, args.lag_ms / 1000)[:, :2]  # planned (vx, vy)
-    seqs = blockSequences(env, np.log(F), Yfull, m)  # CNN input: (C, T) per block, no stacked history
+    seqs = blockSequences(env, L, Yfull, m)  # CNN input: (C, T) per block, no stacked history
     X, blocks, Y = X[m], env.block[m], Yfull[m]
 
     folds = [args.test_block - 1] if args.test_block else list(np.unique(blocks))
@@ -259,9 +338,10 @@ def main() -> None:
     for b in folds:
         tr, te = blocks != b, blocks == b
         pred["ridge"][te] = ridge(X[tr], Y[tr], blocks[tr]).predict(X[te])
-        pred["MLP"][te], loss = fitMlp(X[tr], Y[tr], X[te], Y[te], args.epochs, device)
+        pred["MLP"][te], loss, _ = fitMlp(X[tr], Y[tr], X[te], Y[te], args.epochs, device, args.shared_norm)
         losses["MLP"].append(loss)
-        cnnPred, loss, _ = fitCnn([s for b2, s in seqs.items() if b2 != b], [seqs[b]], args.cnn_epochs, args.crop, device)
+        cnnPred, loss, _ = fitCnn([s for b2, s in seqs.items() if b2 != b], [seqs[b]], args.cnn_epochs, args.crop, device,
+                                  args.shared_norm)
         pred["CNN"][te] = cnnPred[0]
         losses["CNN"].append(loss)
         print(f"  fold block {b + 1} done", flush=True)
@@ -273,7 +353,7 @@ def main() -> None:
     print(f"  {'model':8s} {'vx':>6s} {'vy':>6s} {'speed':>6s} {'dir cos':>8s} {'dir<45°':>8s} | smoothed 3: "
           f"{'vx':>6s} {'vy':>6s} {'speed':>6s} {'dir<45°':>8s}")
     report = {"lag_ms": args.lag_ms, "held_out_blocks": [int(b) + 1 for b in folds], "channels": env.channels,
-              "models": {}}
+              "shared_norm": args.shared_norm, "models": {}}
     for name, P in pred.items():
         s1, s3 = scores(Y[te], P[te], trials), scores(Y[te], P[te], trials, 3)
         report["models"][name] = {"raw": s1, "smoothed3": s3}
@@ -300,7 +380,7 @@ def main() -> None:
     print(f"  wrote {outDir}")
 
     if args.save_model:
-        _, _, (model, stats) = fitCnn(list(seqs.values()), [], args.cnn_epochs, args.crop, device)
+        _, _, (model, stats) = fitCnn(list(seqs.values()), [], args.cnn_epochs, args.crop, device, args.shared_norm)
         commit = os.popen(f"git -C {REPO} rev-parse --short HEAD").read().strip()
         os.makedirs(os.path.dirname(os.path.abspath(args.save_model)), exist_ok=True)
         torch.save({
@@ -309,6 +389,8 @@ def main() -> None:
             **{k: torch.tensor(v, dtype=torch.float32) for k, v in stats.items()},  # tensors: loads with weights_only
             "features": {"drop_channels": args.drop_channels, "channels": env.channels, "win_s": env.win_s,
                          "step_s": env.step_s, "causal": True, "running_level_tau_s": 30.0, "log": True,
+                         "highpass_hz": args.highpass, "lowpass_hz": args.lowpass, "notch_hz": 60.0,
+                         "n_harmonics": args.harmonics, "ratios": args.ratios,
                          "start_scale": env.scale, "fs": env.fs},
             "labels": {"kind": "planned cursor velocity (vx, vy)", "lag_ms": args.lag_ms},
             "training": {"session": f"{meta['subject']}_{meta['stamp']}", "blocks": [int(b) + 1 for b in seqs],
@@ -316,6 +398,26 @@ def main() -> None:
                          "cv_scores": report["models"]["CNN"]},
         }, args.save_model)
         print(f"  saved CNN checkpoint (trained on blocks {[int(b) + 1 for b in seqs]}) to {args.save_model}")
+
+    if args.save_mlp:
+        _, _, (model, stats) = fitMlp(X, Y, X[:0], Y[:0], args.epochs, device, args.shared_norm)
+        commit = os.popen(f"git -C {REPO} rev-parse --short HEAD").read().strip()
+        os.makedirs(os.path.dirname(os.path.abspath(args.save_mlp)), exist_ok=True)
+        torch.save({
+            "state_dict": {k: v.cpu() for k, v in model.state_dict().items()},
+            "mlp_config": model.config,
+            **{k: torch.tensor(v, dtype=torch.float32) for k, v in stats.items()},  # tensors: loads with weights_only
+            "features": {"drop_channels": args.drop_channels, "channels": env.channels, "win_s": env.win_s,
+                         "step_s": env.step_s, "causal": True, "running_level_tau_s": 30.0, "log": True,
+                         "highpass_hz": args.highpass, "lowpass_hz": args.lowpass, "notch_hz": 60.0,
+                         "n_harmonics": args.harmonics, "ratios": args.ratios,
+                         "history": HISTORY, "start_scale": env.scale, "fs": env.fs},
+            "labels": {"kind": "planned cursor velocity (vx, vy)", "lag_ms": args.lag_ms},
+            "training": {"session": f"{meta['subject']}_{meta['stamp']}", "blocks": [int(b) + 1 for b in np.unique(blocks)],
+                         "epochs": args.epochs, "seed": SEED, "git_commit": commit,
+                         "cv_scores": report["models"]["MLP"]},
+        }, args.save_mlp)
+        print(f"  saved MLP checkpoint (trained on blocks {[int(b) + 1 for b in np.unique(blocks)]}) to {args.save_mlp}")
 
 
 if __name__ == "__main__":

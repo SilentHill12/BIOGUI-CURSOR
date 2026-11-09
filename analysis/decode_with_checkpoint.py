@@ -30,17 +30,19 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 from analysis.causal_check import running_level, velocity  # noqa: E402
 from analysis.common import r2  # noqa: E402
-from analysis.decoder_quickstart import loadCnn  # noqa: E402
+from analysis.decoder_quickstart import loadCnn, logInputs  # noqa: E402
 from analysis.features import KIND_TRIAL, compute_envelopes  # noqa: E402
 
 
 def decodeSession(model, ckpt, aligned):
     """Decoded (vx, vy) at every 50 ms window of the session, (nWin, 2), and the envelopes."""
     f = ckpt["features"]
-    env = compute_envelopes(aligned, f["drop_channels"], win_s=f["win_s"], step_s=f["step_s"], causal=f["causal"])
+    env = compute_envelopes(aligned, f["drop_channels"], win_s=f["win_s"], step_s=f["step_s"], causal=f["causal"],
+                            highpass_hz=f.get("highpass_hz", 20.0), n_harmonics=f.get("n_harmonics", 8),
+                            lowpass_hz=f.get("lowpass_hz"))
     if env.channels != f["channels"]:
         raise ValueError(f"channels {env.channels} differ from the checkpoint's {f['channels']}")
-    X = np.log(env.rms / running_level(env, f["running_level_tau_s"])[:, None])
+    X = logInputs(env, f.get("ratios", False), f["running_level_tau_s"])
     x = (torch.tensor(X.T, dtype=torch.float32) - ckpt["mu"][:, None]) / ckpt["sd"][:, None]
     with torch.no_grad():
         v = model(x[None].to(next(model.parameters()).device))[0].cpu()

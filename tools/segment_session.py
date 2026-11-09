@@ -13,15 +13,16 @@ Load it with load_segmented():
     from segment_session import load_segmented
     trials, info = load_segmented("Data/aligned/subject0_<stamp>_segmented.npz")
     trials[11]["trial"]                 # 12
-    trials[11]["target"]                # 1-8
+    trials[11]["target"]                # 1-8, or 9 for an idle trial
     trials[11]["phases"][3]["emg"]      # move out of trial 12: (nSamples, nKeptChannels)
     info["channels"]                    # original channel index of each column
 
-Each phase (1 holdCenter, 2 cue, 3 moveOut, 4 holdTarget, 5 moveBack, 6 holdEnd) holds:
+Each phase (1 holdCenter, 2 cue, 3 moveOut, 4 holdTarget, 5 moveBack, 6 holdEnd, and
+7 clench, which runs between 4 and 5 in sessions that have it, not in idle trials) holds:
   emg (n, nKept) int32, t (n,) host Unix s, t_task (n,) s since task start,
   cursor_x/y, planned_x/y (n,), start_sample / end_sample (in the aligned arrays),
   gap_samples (headset samples missing inside the phase).
-Each trial holds trial, target, target_x, target_y and phases.
+Each trial holds trial, target, target_x, target_y (NaN in an idle trial) and phases.
 """
 
 import argparse
@@ -32,7 +33,8 @@ import sys
 
 import numpy as np
 
-PHASE_NAMES = {1: "holdCenter", 2: "cue", 3: "moveOut", 4: "holdTarget", 5: "moveBack", 6: "holdEnd"}
+PHASE_NAMES = {1: "holdCenter", 2: "cue", 3: "moveOut", 4: "holdTarget", 5: "moveBack", 6: "holdEnd", 7: "clench"}
+OPTIONAL_PHASES = (7,)
 _PER_SAMPLE = ("emg", "t", "t_task", "cursor_x", "cursor_y", "planned_x", "planned_y")
 _KEY = re.compile(r"^trial(\d+)/phase(\d)/(.+)$")
 
@@ -65,6 +67,8 @@ def segment(d, dropChannels: list[int]) -> tuple[dict, dict]:
         for ph in PHASE_NAMES:
             idx = a + np.nonzero(phase[a:b] == ph)[0]
             if len(idx) == 0:
+                if ph in OPTIONAL_PHASES:
+                    continue
                 raise ValueError(f"trial {tr} has no phase {ph}")
             s, e = int(idx[0]), int(idx[-1]) + 1
             pre = f"trial{tr}/phase{ph}/"
@@ -135,12 +139,14 @@ def main() -> None:
     np.savez(outPath, **out)
 
     trials, _ = load_segmented(outPath)
-    lens = {ph: [len(t["phases"][ph]["t"]) / info["fs_estimated"] for t in trials] for ph in PHASE_NAMES}
+    lens = {ph: [len(t["phases"][ph]["t"]) / info["fs_estimated"] for t in trials if ph in t["phases"]]
+            for ph in PHASE_NAMES}
     gapped = [(t["trial"], ph, p["gap_samples"]) for t in trials for ph, p in t["phases"].items() if p["gap_samples"]]
-    print(f"{info['subject']} {info['stamp']}: {info['n_trials']} trials x 6 phases, "
+    print(f"{info['subject']} {info['stamp']}: {info['n_trials']} trials, "
           f"{len(info['channels'])} channels kept {info['channels']} (dropped {info['dropped_channels']})")
     for ph, name in PHASE_NAMES.items():
-        print(f"  phase {ph} {name:<10} {min(lens[ph]):.3f}-{max(lens[ph]):.3f} s")
+        if lens[ph]:
+            print(f"  phase {ph} {name:<10} {min(lens[ph]):.3f}-{max(lens[ph]):.3f} s ({len(lens[ph])} trials)")
     print(f"  phases containing a headset gap: {gapped or 'none'}")
     print(f"  wrote {outPath} ({os.path.getsize(outPath) / 1e6:.0f} MB)")
 

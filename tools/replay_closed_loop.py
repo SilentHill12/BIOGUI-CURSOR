@@ -149,7 +149,10 @@ def main() -> None:
         rows = list(csv.DictReader(f))
     print(f"status {session['status']} ({session['endReason']}); {state['i']} packets sent, {len(rows)} decoder outputs")
     for r in session["trials"]:
-        print(f"  trial {r['trial']:2d} target {r['target']}: {r['outcome']}  reach {r['reach_ms']} ms")
+        print(f"  trial {r['trial']:2d} target {r['target']}: {r['outcome']}  reach {r['reach_ms']} ms"
+              f"  return {r.get('return_ms')} ms")
+    print(f"  target hits {sum(r.get('target_hit', False) for r in session['trials'])}, "
+          f"returns {sum(r.get('returned', False) for r in session['trials'])}")
     if not rows:
         sys.exit("FAIL: no decoder outputs")
 

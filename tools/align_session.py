@@ -42,7 +42,7 @@ OUTPUT arrays (N = number of EMG samples):
   trigger_bio (N,)    int32   the .bio trigger channel, per sample (as recorded)
   cursor_x, cursor_y  (N,)    displayed cursor (NaN outside the task)
   planned_x, planned_y (N,)   exact scripted path (NaN outside the task)
-  target_x, target_y  (N,)    current trial's target (NaN outside trials)
+  target_x, target_y  (N,)    current trial's target (NaN outside trials and in idle trials)
   gaps       (G, 3)   int64   [sample index after the gap, missing samples, missing blocks]
   segment_times (S, 6) float64 [kind, trial, target, phase, start t, end t] per segment (host s)
   meta       ()       str     JSON: rates, offsets, file names
@@ -62,8 +62,8 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from biogui.modules.center_out.schedule import TrialSchedule  # noqa: E402
-from biogui.modules.center_out.state_machine import TaskStateMachine  # noqa: E402
+from biogui.modules.center_out.schedule import IDLE_TARGET, TrialSchedule  # noqa: E402
+from biogui.modules.center_out.state_machine import CLENCH, TaskStateMachine  # noqa: E402
 from check_trigger_alignment import readBio  # noqa: E402
 
 from scipy.ndimage import median_filter  # noqa: E402
@@ -221,7 +221,7 @@ def main() -> None:
     cursorY[~inTask] = np.nan
 
     config = session["config"]
-    schedule = TrialSchedule(config["nTrials"], config["nTargets"], session["seed"])
+    schedule = TrialSchedule(config["nTrials"], config["nTargets"], session["seed"], config.get("idleTrials", False))
     if schedule.targets != session["targetOrder"]:
         sys.exit("the seed does not rebuild the logged target order")
     sm = TaskStateMachine(config, schedule)
@@ -235,7 +235,7 @@ def main() -> None:
         m = inTask & (tTask >= a) & (tTask < b)
         if not m.any():
             continue
-        if seg.kind != "trial":
+        if seg.kind != "trial" or seg.target == IDLE_TARGET:
             plannedX[m], plannedY[m] = 0.0, 0.0
             continue
         tx, ty = sm.targetPositions[seg.target]
@@ -243,7 +243,7 @@ def main() -> None:
         mj = 10 * s**3 - 15 * s**4 + 6 * s**5
         if seg.phase == 3:
             plannedX[m], plannedY[m] = tx * mj, ty * mj
-        elif seg.phase == 4:
+        elif seg.phase in (4, CLENCH):
             plannedX[m], plannedY[m] = tx, ty
         elif seg.phase == 5:
             plannedX[m], plannedY[m] = tx * (1 - mj), ty * (1 - mj)

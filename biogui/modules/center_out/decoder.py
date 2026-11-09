@@ -112,14 +112,18 @@ DECODER_KINDS = {"linear": LinearDecoder}
 
 
 def _loadCheckpoint(filePath: str) -> tuple[Decoder, LiveFeatures, dict]:
-    """A CNN checkpoint (.pt), with features as it was trained on: log of the normalized envelopes."""
+    """A CNN checkpoint (.pt), with features as it was trained on: log of the normalized envelopes, with the
+    checkpoint's filter and channel-ratio settings."""
     try:
         import torch
 
         checkpoint = torch.load(filePath, map_location="cpu", weights_only=True)
         f = checkpoint["features"]
+        # Filter and ratio settings are absent from older checkpoints, which used the defaults
         spec = {"fs": f["fs"], "win_s": f["win_s"], "step_s": f["step_s"], "level_tau_s": f["running_level_tau_s"],
-                "log_inputs": f["log"]}
+                "log_inputs": f["log"], "highpass_hz": f.get("highpass_hz", 20.0), "lowpass_hz": f.get("lowpass_hz"),
+                "notch_hz": f.get("notch_hz", 60.0), "n_harmonics": f.get("n_harmonics", 8),
+                "ratios": f.get("ratios", False)}
         features = LiveFeatures(f["channels"], spec)
         decoder = CnnDecoder(checkpoint)
     except (ImportError, OSError, RuntimeError, KeyError, TypeError, pickle.UnpicklingError) as e:

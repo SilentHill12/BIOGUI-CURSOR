@@ -15,7 +15,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QCloseEvent, QColor, QFont, QKeyEvent, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-from .state_machine import TaskState
+from .schedule import IDLE_TARGET
+from .state_machine import CLENCH, LIT_PHASES, TaskState
 
 # Fraction of the shorter window side used by the square workspace
 AREA_FRACTION = 0.9
@@ -26,7 +27,8 @@ OUTLINE_REST = QColor(70, 70, 78, 70)
 CENTER = QColor(150, 150, 160)
 CENTER_REST = QColor(80, 80, 88)
 TARGET_LIT = QColor("#f5a623")
-CURSOR = QColor("#00d5ff")
+TARGET_CLENCH = QColor("#ff2d9b")
+CURSOR =QColor("#00d5ff")
 CURSOR_REST = QColor("#2a5560")
 TEXT = QColor(230, 230, 235)
 TEXT_DIM = QColor(130, 130, 140)
@@ -125,11 +127,17 @@ class CenterOutWidget(QWidget):
             for x, y in self._targetPositions.values():
                 self._circle(p, x, y, targetR)
 
-        # Active target, filled during cue / move out / hold / move back
+        # Active target, filled during cue / move out / hold / clench / move back. The
+        # clench cue changes the target, where the subject is looking, and adds a word.
+        clench = state is not None and state.phase == CLENCH
         if state is not None and state.targetLit:
             p.setPen(Qt.NoPen)
-            p.setBrush(TARGET_LIT)
+            p.setBrush(TARGET_CLENCH if clench else TARGET_LIT)
             self._circle(p, state.target_x, state.target_y, targetR)
+            if clench:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(TARGET_CLENCH, 5))
+                self._circle(p, state.target_x, state.target_y, targetR * 1.6)
 
         # Centre marker
         p.setBrush(Qt.NoBrush)
@@ -152,12 +160,18 @@ class CenterOutWidget(QWidget):
             if kind == "rest":
                 rect = QRectF(0, cy + 0.2 * half, self.width(), 0.15 * half)
                 self._text(p, rect, "rest", 18, TEXT_DIM, Qt.AlignHCenter | Qt.AlignTop)
+            elif clench:
+                rect = QRectF(0, cy + 0.15 * half, self.width(), 0.3 * half)
+                self._text(p, rect, "CLENCH", 40, TARGET_CLENCH, Qt.AlignHCenter | Qt.AlignTop)
+            elif state.target == IDLE_TARGET and state.phase in LIT_PHASES:
+                rect = QRectF(0, cy + 0.15 * half, self.width(), 0.3 * half)
+                self._text(p, rect, "IDLE", 40, TEXT, Qt.AlignHCenter | Qt.AlignTop)
 
-        # Trial counter, with the hits in closed loop
+        # Trial counter, with target hits and returns in closed loop
         rect = QRectF(self.rect()).adjusted(16, 16, -16, -16)
         counter = f"{self._lastTrial} / {self._nTrials}"
         if state is not None and state.hits is not None:
-            counter += f"   hits {state.hits}"
+            counter += f"   hits {state.hits}   returns {state.returns or 0}"
         self._text(p, rect, counter, 12, TEXT_DIM, Qt.AlignRight | Qt.AlignBottom)
         if self._status:
             self._text(p, rect, self._status, 12, TEXT, Qt.AlignLeft | Qt.AlignBottom)

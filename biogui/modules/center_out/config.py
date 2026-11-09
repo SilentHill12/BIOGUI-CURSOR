@@ -20,7 +20,13 @@ where the workspace is the square [-1, 1] x [-1, 1]):
     "instruction": "Follow the dot with your tongue tip."
 }
 
+"task" is "center_out_8" or "center_out_4" and must match "nTargets".
+
 Optional keys:
+- "phases_ms.clench": after the target hold, the subject clenches their jaw for this
+  long, cued on screen, before the return (default: no clench). Open loop only;
+- "idleTrials": add one idle trial per block, in which the subject keeps their tongue
+  still and the cursor stays at the centre (default false). Open loop only;
 - "instruction": line shown under START (default: no line);
 - "frameRate_hz": display/log rate (default 60);
 - "screen": index of the screen to show the task on (default: a screen other
@@ -39,6 +45,11 @@ Optional keys:
   In closed loop, phases_ms.moveOut and moveBack are unused; the cursor ends those
   phases. start_ms must be at least 10000: the START screen calibrates the decoder's
   scale, and the headset takes several seconds to start sending.
+- "finetune" (open loop only, default null): the session is a calibration. When it ran
+  to the end and streaming then stops, BIOGUI runs tools/finetune_session.py in the
+  background: {"subject": folder name in sessions/, "from": CNN checkpoint (.pt) to
+  fine-tune, "closedLoopConfig": closed-loop config to point at the new model and load
+  when done}. Paths relative to the repository folder.
 
 "targetSize" and "cursorSize" are radii. Pure Python, no Qt.
 
@@ -52,9 +63,12 @@ Licensed under the Apache License, Version 2.0 (the "License");
 from __future__ import annotations
 
 import json
+import re
 
 PHASE_KEYS = ("holdCenter", "cue", "moveOut", "holdTarget", "moveBack", "holdEnd")
+CLENCH_KEY = "clench"
 
+_TASKS = ("center_out_8", "center_out_4")
 _REQUIRED = {
     "task",
     "nTrials",
@@ -78,8 +92,11 @@ _OPTIONAL = {
     "holdTolerance": None,
     "reachTimeout_ms": None,
     "decoder": None,
+    "idleTrials": False,
+    "finetune": None,
 }
 _SOURCES = ("scripted", "decoded")
+FINETUNE_KEYS = {"subject", "from", "closedLoopConfig"}
 MIN_DECODED_START_MS = 10000
 
 
@@ -110,12 +127,14 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
     if extra:
         return None, "JSON contains unknown keys: " + ", ".join(sorted(extra))
 
-    if config["task"] != "center_out_8":
-        return None, "'task' must be \"center_out_8\"."
+    if config["task"] not in _TASKS:
+        return None, "'task' must be one of: " + ", ".join(_TASKS) + "."
     if not _isInt(config["nTrials"]) or config["nTrials"] <= 0:
         return None, "'nTrials' must be a positive integer."
     if not _isInt(config["nTargets"]) or config["nTargets"] < 2:
         return None, "'nTargets' must be an integer >= 2."
+    if config["task"] != f"center_out_{config['nTargets']}":
+        return None, f"'task' is \"{config['task']}\" but 'nTargets' is {config['nTargets']}."
     for key in ("radius", "targetSize", "cursorSize"):
         if not _isNumber(config[key]) or config[key] <= 0:
             return None, f"'{key}' must be a positive number."
@@ -123,9 +142,9 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
         return None, "'radius' + 'targetSize' must be <= 1 so targets stay in the workspace."
 
     phases = config["phases_ms"]
-    if not isinstance(phases, dict) or set(phases.keys()) != set(PHASE_KEYS):
-        return None, "'phases_ms' must have exactly the keys: " + ", ".join(PHASE_KEYS)
-    for key in PHASE_KEYS:
+    if not isinstance(phases, dict) or set(phases.keys()) - {CLENCH_KEY} != set(PHASE_KEYS):
+        return None, f"'phases_ms' must have the keys {', '.join(PHASE_KEYS)}, and optionally {CLENCH_KEY}."
+    for key in phases:
         if not _isInt(phases[key]) or phases[key] <= 0:
             return None, f"'phases_ms.{key}' must be a positive integer (milliseconds)."
     for key in ("rest_ms", "start_ms"):
@@ -154,11 +173,25 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
             return None, f"'{key}' must be true or false."
     if not _isInt(out["windowSize"]) or out["windowSize"] < 200:
         return None, "'windowSize' must be an integer >= 200 (pixels)."
+    if not isinstance(out["idleTrials"], bool):
+        return None, "'idleTrials' must be true or false."
     if out["source"] == "decoded":
+        if CLENCH_KEY in phases or out["idleTrials"] or out["finetune"] is not None:
+            return None, f"'phases_ms.{CLENCH_KEY}', 'idleTrials' and 'finetune' are for open-loop sessions only."
         return _validateClosedLoop(out)
     for key in ("holdTolerance", "reachTimeout_ms", "decoder"):
         if out[key] is not None:
             return None, f"'{key}' is for the closed loop (\"source\": \"decoded\") and must be null here."
+    ft = out["finetune"]
+    if ft is not None:
+        if not isinstance(ft, dict) or set(ft) != FINETUNE_KEYS:
+            return None, "'finetune' needs exactly: " + ", ".join(sorted(FINETUNE_KEYS)) + "."
+        if not all(isinstance(v, str) and v for v in ft.values()):
+            return None, "'finetune' values must be non-empty strings."
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", ft["subject"]):
+            return None, "'finetune.subject' may only contain letters, digits, '_' and '-'."
+        if not ft["from"].endswith(".pt"):
+            return None, "'finetune.from' must be a CNN checkpoint (.pt)."
 
     return out, ""
 

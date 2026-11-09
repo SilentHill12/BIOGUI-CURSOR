@@ -30,8 +30,8 @@ import json
 import os
 import statistics
 
-from .schedule import TrialSchedule
-from .state_machine import Segment, TaskState, TaskStateMachine
+from .schedule import IDLE_TARGET, TrialSchedule
+from .state_machine import CLENCH, Segment, TaskState, TaskStateMachine
 
 COLUMNS = [
     "t_perf",
@@ -259,6 +259,8 @@ class SessionLogger:
                 "start": 0,
                 "rest": -999,
                 "trial": "trial*100 + target*10 + phase",
+                "idleTarget": IDLE_TARGET,
+                "clenchPhase": CLENCH,
                 "afterEnd": 0,
             },
             "frameIntervals": frameIntervalStats(self._frameTimes),

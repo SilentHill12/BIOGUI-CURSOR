@@ -1,0 +1,15 @@
+{
+  "task": "center_out_4",
+  "nTrials": 16,
+  "nTargets": 4,
+  "radius": 0.7,
+  "targetSize": 0.12,
+  "cursorSize": 0.06,
+  "phases_ms": {"holdCenter": 1000, "cue": 500, "moveOut": 2000, "holdTarget": 1000, "clench": 1500, "moveBack": 2000, "holdEnd": 1000},
+  "idleTrials": false,
+  "rest_ms": 2000,
+  "start_ms": 10000,
+  "seed": null,
+  "source": "scripted",
+  "instruction": "Calibration. Follow the blue dot with your tongue tip. On CLENCH, clench your jaw until the word goes away."
+}

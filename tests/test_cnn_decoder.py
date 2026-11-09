@@ -68,6 +68,27 @@ def test_checkpoint_loads_as_a_decoder_with_matching_features(tmp_path):
     assert decoder.inputSize == live.inputSize == N_CH
 
 
+def test_old_checkpoint_keeps_the_default_filter_and_no_ratios(tmp_path):
+    ck, _ = checkpoint()
+    path = tmp_path / "cnn.pt"
+    torch.save(ck, path)
+    _, live, _ = loadDecoder(str(path))
+    assert live.spec["highpass_hz"] == 20.0 and live.spec["lowpass_hz"] is None
+    assert live.spec["n_harmonics"] == 8 and not live.spec["ratios"]
+
+
+def test_checkpoint_filter_and_ratio_settings_reach_the_live_features(tmp_path):
+    ck, _ = checkpoint()
+    ck["features"].update(highpass_hz=100.0, lowpass_hz=500.0, notch_hz=60.0, n_harmonics=16, ratios=True)
+    path = tmp_path / "cnn.pt"
+    torch.save(ck, path)
+    _, live, _ = loadDecoder(str(path))
+    assert live.spec["highpass_hz"] == 100.0 and live.spec["lowpass_hz"] == 500.0
+    assert live.spec["n_harmonics"] == 16 and live.spec["ratios"]
+    # high-pass, low-pass, and 16 notches (all below Nyquist at 1994 Hz)
+    assert live._sos.shape[0] == 2 + 2 + 16
+
+
 def test_bad_checkpoint_is_refused(tmp_path):
     path = tmp_path / "bad.pt"
     path.write_bytes(b"not a checkpoint")

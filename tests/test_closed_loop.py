@@ -82,6 +82,30 @@ def test_no_output_until_calibrated_and_relative_amplitude_is_kept():
     assert means / means[0] == pytest.approx([1, 2, 3, 4], rel=0.05)
 
 
+def test_channel_ratios_remove_overall_loudness():
+    emg, ts = fake_stream(4000)
+    spec = {**SPEC, "log_inputs": True}
+    plain, ratio = LiveFeatures([0, 1, 2, 3], spec), LiveFeatures([0, 1, 2, 3], {**spec, "ratios": True})
+    xp = np.array([w.x for w in feed(plain, emg, ts, 40) if w.x is not None])
+    xr = np.array([w.x for w in feed(ratio, emg, ts, 40) if w.x is not None])
+    # Each window is the log envelopes minus their mean over channels
+    assert np.allclose(xr, xp - xp.mean(1, keepdims=True))
+    assert np.allclose(xr.mean(1), 0)
+    # Making every channel twice as loud changes nothing (after the level settles)
+    loud = LiveFeatures([0, 1, 2, 3], {**spec, "ratios": True})
+    x2 = np.array([w.x for w in feed(loud, 2 * (emg - emg.mean(0)) + emg.mean(0), ts, 40) if w.x is not None])
+    assert np.allclose(x2, xr, atol=1e-6)
+
+
+def test_ratios_need_log_inputs():
+    with pytest.raises(ValueError):
+        LiveFeatures([0, 1], {**SPEC, "ratios": True})
+
+
+def test_lowpass_adds_a_section():
+    assert LiveFeatures([0], SPEC)._sos.shape[0] + 2 == LiveFeatures([0], {**SPEC, "lowpass_hz": 500.0})._sos.shape[0]
+
+
 def test_history_stacks_previous_windows():
     emg, ts = fake_stream(2000)
     live = LiveFeatures([0, 1], {**SPEC, "history": 2})
@@ -230,9 +254,10 @@ def perfect(state):
 def test_perfect_cursor_hits_every_trial(clConfig):
     sm = ClosedLoopStateMachine(clConfig, TrialSchedule(2, 8, 1))
     states = run(sm, perfect)
-    assert states[-1][1].kind == "done" and states[-1][1].hits == 2
+    assert states[-1][1].kind == "done" and states[-1][1].hits == 2 and states[-1][1].returns == 2
     assert [r["outcome"] for r in sm.results] == ["hit", "hit"]
-    assert all(r["reach_ms"] < 50 for r in sm.results)
+    assert all(r["target_hit"] and r["returned"] for r in sm.results)
+    assert all(r["reach_ms"] < 50 and r["return_ms"] < 50 for r in sm.results)
     phases = [s.phase for _, s in states if s.trial == 1]
     assert sorted(set(phases)) == [1, 2, 3, 4, 5, 6]
     # Phases come in order, triggers follow the open-loop code, rest is -999
@@ -247,7 +272,8 @@ def test_cursor_that_never_moves_times_out(clConfig):
     sm = ClosedLoopStateMachine(clConfig, TrialSchedule(2, 8, 1))
     states = run(sm, lambda st: (0.0, 0.0))
     assert [r["outcome"] for r in sm.results] == ["timeout_reach"] * 2
-    assert states[-1][1].hits == 0
+    assert states[-1][1].hits == 0 and states[-1][1].returns == 0
+    assert not any(r["target_hit"] or r["returned"] for r in sm.results)
     in3 = [t for t, s in states if s.trial == 1 and s.phase == 3]
     assert in3[-1] - in3[0] == pytest.approx(1.0, abs=0.03)
     assert not any(s.phase in (4, 5, 6) for _, s in states)
@@ -264,8 +290,11 @@ def test_reach_but_no_return_times_out_on_the_way_back(clConfig):
             last["p"] = (0.0, 0.0)
         return last["p"]
 
-    run(sm, stays)
+    states = run(sm, stays)
     assert [r["outcome"] for r in sm.results] == ["timeout_return"] * 2
+    # The target counts as hit; the return does not
+    assert states[-1][1].hits == 2 and states[-1][1].returns == 0
+    assert all(r["target_hit"] and not r["returned"] and r["return_ms"] is None for r in sm.results)
 
 
 def test_leaving_the_target_during_the_hold_restarts_it(clConfig):

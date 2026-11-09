@@ -63,8 +63,11 @@ class Envelopes:
         return np.where(self.trial > 0, (self.trial - 1) // 8, -1)
 
 
-def _filters(fs: float, highpass_hz: float, notch_hz: float, n_harmonics: int):
+def _filters(fs: float, highpass_hz: float, notch_hz: float, n_harmonics: int, lowpass_hz: float | None = None):
+    """4th-order Butterworth high-pass, optional 4th-order low-pass, notches (Q 30) at harmonics below Nyquist."""
     sos = [butter(4, highpass_hz, btype="highpass", fs=fs, output="sos")]
+    if lowpass_hz:
+        sos.append(butter(4, lowpass_hz, btype="lowpass", fs=fs, output="sos"))
     for h in range(1, n_harmonics + 1):
         f0 = notch_hz * h
         if f0 < fs / 2 - 1:
@@ -82,12 +85,14 @@ def compute_envelopes(
     notch_hz: float = 60.0,
     n_harmonics: int = 8,
     causal: bool = False,
+    lowpass_hz: float | None = None,
 ) -> Envelopes:
     """
     causal=False (offline): zero-phase filters, windows centred on their time, global
     scale from all rests. causal=True (as a live decoder would see it): filters run
     forward only, each window covers the win_s BEFORE its time, and the global scale
     comes from the START screen only (the first seconds of the session).
+    lowpass_hz: optional low-pass cutoff (None: no low-pass).
     """
     d = np.load(aligned_path)
     meta = json.loads(str(d["meta"]))
@@ -98,7 +103,7 @@ def compute_envelopes(
     t = d["t_task"]
 
     # 1. Filter each run between headset gaps
-    sos = _filters(fs, highpass_hz, notch_hz, n_harmonics)
+    sos = _filters(fs, highpass_hz, notch_hz, n_harmonics, lowpass_hz)
     bounds = [0] + [int(g[0]) for g in d["gaps"]] + [len(t)]
     filt = np.empty_like(emg)
     for a, b in zip(bounds[:-1], bounds[1:]):

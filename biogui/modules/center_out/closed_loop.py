@@ -12,6 +12,9 @@ reachTimeout_ms applies from the first entry into phase 3 and, separately, phase
 
 Outcomes, one per trial: "hit" (reach, hold, return and final hold done),
 "timeout_reach", or "timeout_return". After a trial, the cursor recentres for the rest.
+Two counts are kept apart: `hits`, trials whose target was reached and held (phase 4
+completed, so "timeout_return" counts), and `returns`, trials that also came back to
+the centre and held it (outcome "hit").
 
 update() builds the timeline as it happens: `segments` grows, and each segment's start
 and duration are the actual ones, which the session file records like the open-loop
@@ -76,7 +79,8 @@ class ClosedLoopStateMachine:
 
         self.segments: list[Segment] = []
         self.results: list[dict] = []
-        self.hits = 0
+        self.hits = 0  # target reached and held
+        self.returns = 0  # and back to the centre and held
 
         self._kind = None
         self._trialIdx = -1
@@ -85,6 +89,7 @@ class ClosedLoopStateMachine:
         self._reachStart = 0.0
         self._returnStart = 0.0
         self._reachTime = None
+        self._returnTime = None
         self._recenter = False
 
     # ---------- For the session file ----------
@@ -117,16 +122,20 @@ class ClosedLoopStateMachine:
     def _beginTrial(self, t_ms: float) -> None:
         self._trialIdx += 1
         self._reachTime = None
+        self._returnTime = None
         self._recenter = True
         self._enter("trial", t_ms, HOLD_CENTER)
 
     def _endTrial(self, t_ms: float, outcome: str) -> None:
-        self.hits += outcome == "hit"
+        self.returns += outcome == "hit"
         self.results.append({
             "trial": self._trialIdx + 1,
             "target": self.schedule[self._trialIdx],
             "outcome": outcome,
+            "target_hit": outcome != "timeout_reach",
+            "returned": outcome == "hit",
             "reach_ms": self._reachTime,
+            "return_ms": self._returnTime,
             "end_ms": int(round(t_ms)),
         })
         self._recenter = True
@@ -168,10 +177,13 @@ class ClosedLoopStateMachine:
                 if not onTarget:
                     self._enter("trial", t_ms, MOVE_OUT)
                 elif elapsed >= self._phases["holdTarget"]:
+                    self.hits += 1
                     self._returnStart = t_ms
                     self._enter("trial", t_ms, MOVE_BACK)
             elif phase == MOVE_BACK:
                 if onCenter:
+                    if self._returnTime is None:
+                        self._returnTime = int(round(t_ms - self._returnStart))
                     self._enter("trial", t_ms, HOLD_END)
                 elif t_ms - self._returnStart >= self._timeout:
                     self._endTrial(t_ms, "timeout_return")
@@ -195,15 +207,15 @@ class ClosedLoopStateMachine:
         recenter = self._recenter
         if self._kind == "done":
             return TaskState(None, "done", 0, 0, 0, START_TRIGGER, False, None, None, 0.0, 0.0,
-                             recenter=recenter, cursorLive=False, outcome=outcome, hits=self.hits)
+                             recenter=recenter, cursorLive=False, outcome=outcome, hits=self.hits, returns=self.returns)
         seg = self.segments[-1]
         if self._kind != "trial":
             return TaskState(seg, self._kind, 0, 0, 0, seg.trigger, False, None, None, 0.0, 0.0,
-                             recenter=recenter, cursorLive=False, outcome=outcome, hits=self.hits)
+                             recenter=recenter, cursorLive=False, outcome=outcome, hits=self.hits, returns=self.returns)
         tx, ty = self.targetPositions[seg.target]
         reaching = seg.phase in (MOVE_OUT, HOLD_TARGET)
         return TaskState(
             seg, "trial", seg.trial, seg.target, seg.phase, seg.trigger, seg.phase in LIT_PHASES, tx, ty,
             tx if reaching else 0.0, ty if reaching else 0.0,
-            recenter=recenter, cursorLive=seg.phase in LIVE_PHASES, outcome=outcome, hits=self.hits,
+            recenter=recenter, cursorLive=seg.phase in LIVE_PHASES, outcome=outcome, hits=self.hits, returns=self.returns,
         )
