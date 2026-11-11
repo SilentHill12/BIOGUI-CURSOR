@@ -11,6 +11,9 @@ stops, when the app closes, or when its window is closed (Esc).
 With "source": "decoded" in the config the loop is closed: each EMG packet goes
 through live_features.py and the decoder (decoder.py), the decoded velocity moves the
 cursor (DecodedSource), and the cursor ends the movement phases (closed_loop.py).
+With a clench decoder (analysis/clench_detect.py --save-model), its clench probability
+also goes through a ClickDetector (click.py): the cursor freezes while a clench is
+detected, and each click is logged and flashed on screen.
 
 A config with "finetune" is a calibration: once it has run to the end and streaming
 stops (the .bio is written by then), tools/finetune_session.py runs in a separate
@@ -47,6 +50,7 @@ from PySide6.QtWidgets import (
 from biogui.controllers import MainController
 from biogui.views import MainWindow
 
+from .click import DEFAULT_REARM_WINDOWS, ClickDetector
 from .closed_loop import ClosedLoopStateMachine
 from .config import loadCenterOutConfig
 from .decoder import loadDecoder
@@ -201,6 +205,7 @@ class CenterOutController(QObject):
         self._liveFeatures = None
         self._source = None
         self._emgController = None
+        self._clicker: ClickDetector | None = None  # clench decoders only
 
         # Calibration, then fine-tuning
         self._pendingFinetune: tuple[str, dict] | None = None  # (session JSON, finetune settings)
@@ -359,12 +364,23 @@ class CenterOutController(QObject):
         self._emgController.rawSignalsReady.connect(self._onRawSignals)
         extra["decoder"] = {"file": decoderFile(config), "kind": bundle["kind"], "channels": bundle["channels"],
                             "features": self._liveFeatures.spec, "trained_on": bundle.get("trained_on")}
+        self._clicker = None
+        if self._decoder.clickSettings is not None:
+            # Clench decoder: the click settings saved with the model, unless the config overrides them
+            s, d = self._decoder.clickSettings, config["decoder"]
+            threshold = d.get("clickThreshold", s["threshold"])
+            hold_ms = d.get("clickHold_ms", s["hold_ms"])
+            holdWindows = int(round(hold_ms / 1000 / self._liveFeatures.spec["step_s"]))
+            self._clicker = ClickDetector(threshold, holdWindows, s.get("rearm_windows", DEFAULT_REARM_WINDOWS))
+            extra["click"] = {"threshold": threshold, "hold_ms": hold_ms, "hold_windows": holdWindows,
+                              "rearm_windows": self._clicker.rearmWindows}
         return True
 
     def _stopDecoding(self) -> None:
         if self._emgController is not None:
             self._emgController.rawSignalsReady.disconnect(self._onRawSignals)
         self._emgController = self._decoder = self._liveFeatures = self._source = None
+        self._clicker = None
 
     def _onRawSignals(self, signals: list) -> None:
         """Each packet: features, then decoded velocity for the cursor."""
@@ -377,10 +393,22 @@ class CenterOutController(QObject):
                 continue
             velocity = self._decoder.predict(window.x)
             self._source.setVelocity(*velocity)
+            clench = engaged = click = None
+            if self._clicker is not None:
+                clench = self._decoder.clench
+                # no clicks until the CNN has a full receptive field of history (~1.5 s after START)
+                click = self._clicker.update(clench) if getattr(self._decoder, "warm", True) else False
+                engaged = self._clicker.engaged
+                self._source.setFrozen(engaged)  # the cursor holds still while a clench is detected
             now = time.perf_counter()
+            wall_ms = time.time() * 1000
             if self._logger is not None:
-                self._logger.logDecoder(now, time.time() * 1000, data["emg"].acq_ts, window.device_ts_us,
-                                        velocity, (now - started) * 1000)
+                self._logger.logDecoder(now, wall_ms, data["emg"].acq_ts, window.device_ts_us,
+                                        velocity, (now - started) * 1000, clench, engaged, click)
+                if click:
+                    self._logger.logClick(now, wall_ms, window.device_ts_us, clench)
+            if self._widget is not None and self._clicker is not None:
+                self._widget.setClench(engaged, self._clicker.clicks, click)
 
     def _onFrame(self) -> None:
         if self._runner is None:
@@ -505,6 +533,9 @@ class CenterOutController(QObject):
         status = ["Fine-tuned. " + saved[len("saved "):]]
         if check:
             status.append("Check (±45°, ±22.5°, reach trials): " + "; ".join(" ".join(c.split()) for c in check))
+        clicks = [ln.strip()[len("clicks "):] for ln in lines if ln.strip().startswith("clicks ") and "/min" in ln]
+        if clicks:  # clench models only
+            status.append("Clicks (clenches clicked, false/min): " + "; ".join(" ".join(c.split()) for c in clicks))
         status.append(f"Loaded {Path(path).name}: ready for the closed loop." if loaded
                       else f"Could not load {path}.")
         self._confWidget.setStatus("\n".join(status))

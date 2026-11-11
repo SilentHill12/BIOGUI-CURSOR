@@ -42,6 +42,10 @@ class Decoder(ABC):
     """Interface of a decoder."""
 
     kind: str = ""
+    # Decoders that also detect jaw clenches: the latest clench probability (0-1), set by
+    # predict(), and the click settings {"threshold", "hold_ms", "rearm_windows"}. None otherwise.
+    clench: float | None = None
+    clickSettings: dict | None = None
 
     @abstractmethod
     def predict(self, x: np.ndarray) -> tuple[float, float]:
@@ -83,12 +87,17 @@ class CnnDecoder(Decoder):
     def __init__(self, checkpoint: dict) -> None:
         import torch
 
-        from analysis.decoder_quickstart import CNN
-
         self._torch = torch
         torch.set_num_threads(1)  # this runs on BIOGUI's main thread, between frames
         config = checkpoint["cnn_config"]
-        self.model = CNN(**config)
+        # A clench checkpoint (analysis/clench_detect.py --save-model) has a third output, the
+        # clench logit; its click settings travel with it.
+        self.clickSettings = checkpoint.get("clench")
+        if self.clickSettings is not None:
+            from analysis.clench_detect import ClenchCNN as Net
+        else:
+            from analysis.decoder_quickstart import CNN as Net
+        self.model = Net(**config)
         self.model.load_state_dict(checkpoint["state_dict"])
         self.model.eval()
         self._mu = checkpoint["mu"].numpy()
@@ -99,12 +108,23 @@ class CnnDecoder(Decoder):
         self.receptive = 1 + (config["kernel"] - 1) * sum(config["dilations"])
         self._buffer: deque = deque(maxlen=self.receptive)
 
+    @property
+    def warm(self) -> bool:
+        """
+        The buffer holds a full receptive field. Before that the CNN sees less history than
+        in training, and its first outputs can be off (on subject2's replay the clench
+        probability rose to 0.96 over the first ~1.5 s with no clench), so clicks wait for it.
+        """
+        return len(self._buffer) == self.receptive
+
     def predict(self, x: np.ndarray) -> tuple[float, float]:
         self._buffer.append((x - self._mu) / self._sd)
         seq = np.array(self._buffer, dtype=np.float32).T[None]  # (1, C, T)
         with self._torch.no_grad():
             out = self.model(self._torch.from_numpy(seq))[0, :, -1].numpy()
-        v = out * self._ysd + self._ymu
+        v = out[:2] * self._ysd + self._ymu
+        if self.clickSettings is not None:
+            self.clench = float(1 / (1 + np.exp(-out[2])))
         return float(v[0]), float(v[1])
 
 
@@ -130,7 +150,8 @@ def _loadCheckpoint(filePath: str) -> tuple[Decoder, LiveFeatures, dict]:
         raise ValueError(f"could not load CNN checkpoint {filePath}: {e!r}") from e
     if decoder.inputSize != features.inputSize:
         raise ValueError(f"the CNN takes {decoder.inputSize} channels but its features give {features.inputSize}")
-    bundle = {"kind": CnnDecoder.kind, "channels": f["channels"], "trained_on": checkpoint.get("training")}
+    bundle = {"kind": CnnDecoder.kind, "channels": f["channels"], "trained_on": checkpoint.get("training"),
+              "clench": checkpoint.get("clench")}
     return decoder, features, bundle
 
 

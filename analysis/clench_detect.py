@@ -28,7 +28,7 @@ split it). Phase-7 windows outside the burst are left unlabelled. Everything els
 for labels is fine: the detectors themselves only see past samples.
 
 Clicks: a click fires once the probability has stayed above --threshold for --hold-ms
-(default 150 ms, which filters out brief spikes from tongue movements and swallows), and
+(default 100 ms, which filters out brief spikes from tongue movements and swallows), and
 the detector re-arms only once it falls below threshold/2 for 3 windows (150 ms), so one
 clench gives one click. The report also sweeps the threshold and the hold time.
 
@@ -59,14 +59,15 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 from analysis.causal_check import velocity  # noqa: E402
 from analysis.decoder_quickstart import (  # noqa: E402
-    SEED, CausalConv1d, cutCrops, fitCnn, logInputs, pickDevice,
+    FINETUNE_LR, SEED, CausalConv1d, cutCrops, fitCnn, logInputs, pickDevice,
 )
 from analysis.features import KIND_TRIAL, compute_envelopes  # noqa: E402
 from analysis.velocity_models import HISTORY, scores, stack_history  # noqa: E402
+from biogui.modules.center_out.click import DEFAULT_REARM_WINDOWS, ClickDetector  # noqa: E402
 
 CLENCH_PHASE = 7
 IGNORE = -1  # label value for unlabelled windows
-REARM_WINDOWS = 3
+REARM_WINDOWS = DEFAULT_REARM_WINDOWS
 HIT_BEFORE_S = 0.5  # a click this long before the half-amplitude onset is still on the clench's rising edge
 END_BELOW_S = 0.15  # a burst ends once the ear envelope stays below threshold this long
 
@@ -121,23 +122,12 @@ def clenchLabels(env, bursts) -> np.ndarray:
 
 def clicks(p: np.ndarray, thr: float, holdN: int = 0) -> np.ndarray:
     """
-    Indices where a click fires: while armed, once p has stayed above thr for holdN windows
-    after the first one above (holdN = hold_ms / step; 0 = fire on the first window above),
-    i.e. the click comes hold_ms after the first crossing. After a click, re-arm once p has
-    been below thr/2 for REARM_WINDOWS windows.
+    Indices where a click fires, with the live rule (biogui/modules/center_out/click.py):
+    once p has stayed above thr for holdN windows after the first one above (holdN =
+    hold_ms / step), then re-arm once p has been below thr/2 for REARM_WINDOWS windows.
     """
-    out, armed, low, high = [], True, 0, 0
-    for i, v in enumerate(p):
-        if armed:
-            high = high + 1 if v > thr else 0
-            if high > holdN:
-                out.append(i)
-                armed, low, high = False, 0, 0
-        else:
-            low = low + 1 if v < thr / 2 else 0
-            if low >= REARM_WINDOWS:
-                armed = True
-    return np.array(out, dtype=int)
+    det = ClickDetector(thr, holdN, REARM_WINDOWS)
+    return np.array([i for i, v in enumerate(p) if det.update(float(v))], dtype=int)
 
 
 def where(env, i) -> str:
@@ -165,7 +155,7 @@ def eventScores(env, idx, p, bursts, thr, holdN=0) -> dict:
             used[k[0]] = True
             lat.append(tc[k[0]] - on)
     false = [where(env, idx[i]) for i in c[~used]]
-    minutes = (t[-1] - t[0]) / 60
+    minutes = float(t[-1] - t[0]) / 60
     places = {}
     for f in false:
         places[f] = places.get(f, 0) + 1
@@ -211,25 +201,25 @@ class ClenchCNN(nn.Module):
         return self.out(h)
 
 
-def fitClenchCnn(train, test, epochs, crop, device, clenchWeight):
-    """
-    train/test: lists of (X (C, T), Yv (2, T), mv (T,) velocity-scored, yc (T,) clench label
-    with IGNORE). Returns, per test sequence, velocity predictions on its mv windows and
-    clench probabilities on all its windows.
-    """
-    torch.manual_seed(SEED)
+def sharedStats(train):
+    """One input mean and SD over all channels and windows of the training sequences (no per-channel normalization)."""
     Xall = np.hstack([X for X, *_ in train])
-    mu, sd = np.full((Xall.shape[0], 1), Xall.mean()), np.full((Xall.shape[0], 1), Xall.std() + 1e-8)  # shared
-    Yall = np.hstack([Y[:, M] for _, Y, M, _ in train])
-    ymu, ysd = Yall.mean(1, keepdims=True), Yall.std(1, keepdims=True) + 1e-8
+    return np.full((Xall.shape[0], 1), Xall.mean()), np.full((Xall.shape[0], 1), Xall.std() + 1e-8)
+
+
+def _trainClench(model, train, mu, sd, ymu, ysd, epochs, crop, device, lr, clenchWeight):
+    """
+    Train model in place on train = [(X (C, T), Yv (2, T), mv (T,), yc (T,))]: MSE on standardized
+    velocity over the mv windows + clenchWeight * BCE on clench over the labelled windows (positive
+    windows weighted up to balance the rare clench).
+    """
     yc = np.hstack([c for *_, c in train])
-    posWeight = float((yc == 0).sum() / max((yc == 1).sum(), 1))  # balance the rare clench windows
+    posWeight = float((yc == 0).sum() / max((yc == 1).sum(), 1))
     toT = lambda A: torch.tensor(A, dtype=torch.float32, device=device)
     # pack velocity and clench into one (3, T) target and two masks so cutCrops pads them together
     seqs = [(toT((X - mu) / sd), toT(np.vstack([(Y - ymu) / ysd, np.maximum(c, 0)[None]])),
              toT(np.vstack([M, c != IGNORE]))) for X, Y, M, c in train]
-    model = ClenchCNN(Xall.shape[0]).to(device)
-    opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-3)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-3)
     bce = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(posWeight, device=device), reduction="none")
     g = torch.Generator().manual_seed(SEED)
     for _ in range(epochs):
@@ -246,12 +236,85 @@ def fitClenchCnn(train, test, epochs, crop, device, clenchWeight):
             loss.backward()
             opt.step()
     model.eval()
+
+
+def predictClench(model, test, mu, sd, ymu, ysd, device="cpu"):
+    """Per test sequence: velocity on its mv windows (nMv, 2) and clench probability on all its windows (T,)."""
+    model.eval()
     res = []
     with torch.no_grad():
         for X, _, M, _ in test:
-            o = model(toT((X - mu) / sd)[None])[0].cpu().numpy()
+            o = model(torch.tensor((X - mu) / sd, dtype=torch.float32, device=device)[None])[0].cpu().numpy()
             res.append((o[:2, M].T * ysd.T + ymu.T, 1 / (1 + np.exp(-o[2]))))
     return res
+
+
+def fitClenchCnn(train, test, epochs, crop, device, clenchWeight):
+    """
+    Train a new ClenchCNN. train/test: lists of (X (C, T), Yv (2, T), mv (T,) velocity-scored,
+    yc (T,) clench label with IGNORE). Returns, per test sequence, velocity predictions on its mv
+    windows and clench probabilities on all its windows, and (model, normalization stats).
+    """
+    torch.manual_seed(SEED)
+    mu, sd = sharedStats(train)
+    Yall = np.hstack([Y[:, M] for _, Y, M, _ in train])
+    ymu, ysd = Yall.mean(1, keepdims=True), Yall.std(1, keepdims=True) + 1e-8
+    model = ClenchCNN(mu.shape[0]).to(device)
+    _trainClench(model, train, mu, sd, ymu, ysd, epochs, crop, device, 1e-3, clenchWeight)
+    res = predictClench(model, test, mu, sd, ymu, ysd, device)
+    return res, (model, {"mu": mu[:, 0], "sd": sd[:, 0], "ymu": ymu[:, 0], "ysd": ysd[:, 0]})
+
+
+def loadClenchModel(checkpoint, device="cpu"):
+    """A ClenchCNN with a checkpoint's weights, in eval mode."""
+    model = ClenchCNN(**checkpoint["cnn_config"]).to(device)
+    model.load_state_dict(checkpoint["state_dict"])
+    return model.eval()
+
+
+def finetuneClenchCnn(checkpoint, train, test, epochs, crop, device, lr=FINETUNE_LR, clenchWeight=1.0):
+    """
+    Fine-tune a saved clench CNN (a --save-model checkpoint dict) on new sequences, e.g. a short
+    calibration from another day: inputs re-standardized with ONE mean and SD from the new data
+    (shared over channels, as in training), outputs keep the checkpoint's velocity scale, all
+    weights trained with a smaller step. Same return as fitClenchCnn.
+    """
+    torch.manual_seed(SEED)
+    model = loadClenchModel(checkpoint, device)
+    mu, sd = sharedStats(train)
+    ymu = np.asarray(checkpoint["ymu"], dtype=np.float64)[:, None]
+    ysd = np.asarray(checkpoint["ysd"], dtype=np.float64)[:, None]
+    _trainClench(model, train, mu, sd, ymu, ysd, epochs, crop, device, lr, clenchWeight)
+    res = predictClench(model, test, mu, sd, ymu, ysd, device)
+    return res, (model, {"mu": mu[:, 0], "sd": sd[:, 0], "ymu": ymu[:, 0], "ysd": ysd[:, 0]})
+
+
+def clenchSequences(aligned, dropChannels, lag_ms, features=None):
+    """
+    Everything the clench CNN trains on, from an aligned session. features: a checkpoint's feature
+    settings (filters, running-level time constant), for fine-tuning; default the training ones.
+    Every window belongs to the block of 8 trials of the next trial (as decoder_quickstart.
+    blockSequences); the last block absorbs leftover trials (65 = 8 x 8 + 1). Returns a dict with
+    env, L (log inputs), bursts, yc (clench labels), Yv (velocity labels), mv (trial windows),
+    seg (block of each window), blocks and seqs {block: (X, Yv, mv, yc)}.
+    """
+    f = features or {}
+    env = compute_envelopes(aligned, dropChannels, win_s=f.get("win_s", 0.2), step_s=f.get("step_s", 0.05),
+                            causal=True, highpass_hz=f.get("highpass_hz", 20.0), n_harmonics=f.get("n_harmonics", 8),
+                            lowpass_hz=f.get("lowpass_hz"))
+    L = logInputs(env, f.get("ratios", False), f.get("running_level_tau_s", 30.0))
+    bursts = clenchBursts(aligned, dropChannels)
+    yc = clenchLabels(env, bursts)
+    Yv = velocity(env, lag_ms / 1000)[:, :2]
+    tIdx = np.nonzero(env.trial > 0)[0]
+    nBlocks = max(1, int(env.trial.max()) // 8)
+    seg = np.minimum(env.block[tIdx[np.minimum(np.searchsorted(tIdx, np.arange(len(L))), len(tIdx) - 1)]],
+                     nBlocks - 1)
+    mv = env.kind == KIND_TRIAL
+    blocks = list(range(nBlocks))
+    seqs = {b: (L[seg == b].T, Yv[seg == b].T, mv[seg == b], yc[seg == b]) for b in blocks}
+    return {"env": env, "L": L, "bursts": bursts, "yc": yc, "Yv": Yv, "mv": mv, "seg": seg, "blocks": blocks,
+            "seqs": seqs}
 
 
 def fitLogistic(Xtr, ytr, Xte):
@@ -274,31 +337,23 @@ def main() -> None:
     p.add_argument("--threshold", type=float, default=0.8,
                    help="click threshold for the headline numbers and the plot (0.8: best CNN trade-off on "
                         "subject2 2026-11-09, chosen from held-out results, so confirm on another session)")
-    p.add_argument("--hold-ms", type=float, default=150,
+    p.add_argument("--hold-ms", type=float, default=100,
                    help="the probability must stay above the threshold this long before a click fires "
                         "(0 = fire on the first window above); filters out brief spikes")
     p.add_argument("--no-velocity-baseline", action="store_true", help="skip the plain 2-output CNN")
     p.add_argument("--out")
+    p.add_argument("--save-model", metavar="PATH",
+                   help="after scoring, train the clench CNN on all blocks and save a checkpoint (.pt) here; it "
+                        "loads as a live decoder (velocity + clicks) like decoder_quickstart.py's checkpoints")
     args = p.parse_args()
 
     device = pickDevice()
     torch.manual_seed(SEED)
     np.random.seed(SEED)
-    env = compute_envelopes(args.aligned, args.drop_channels, win_s=0.2, causal=True)
-    L = logInputs(env)
-    bursts = clenchBursts(args.aligned, args.drop_channels)
-    yc = clenchLabels(env, bursts)
-    Yv = velocity(env, args.lag_ms / 1000)[:, :2]
-
-    # Every window belongs to the block of the next trial (as decoder_quickstart.blockSequences);
-    # the last block of 8 absorbs any leftover trial (65 = 8 x 8 + 1).
-    tIdx = np.nonzero(env.trial > 0)[0]
-    nBlocks = int(env.trial.max()) // 8
-    seg = np.minimum(env.block[tIdx[np.minimum(np.searchsorted(tIdx, np.arange(len(L))), len(tIdx) - 1)]],
-                     nBlocks - 1)
-    mv = env.kind == KIND_TRIAL
-    blocks = list(range(nBlocks))
-    seqs = {b: (L[seg == b].T, Yv[seg == b].T, mv[seg == b], yc[seg == b]) for b in blocks}
+    data = clenchSequences(args.aligned, args.drop_channels, args.lag_ms)
+    env, L, bursts, yc, Yv, mv, seg, blocks, seqs = (data[k] for k in (
+        "env", "L", "bursts", "yc", "Yv", "mv", "seg", "blocks", "seqs"))
+    nBlocks = len(blocks)
 
     ear = [i for i, c in enumerate(env.channels) if c < 8]
     neck = [i for i, c in enumerate(env.channels) if c >= 8]
@@ -313,8 +368,8 @@ def main() -> None:
         lab = tr & (yc != IGNORE)
         for n, F in feats.items():
             prob[n][te] = fitLogistic(F[lab], yc[lab], F[te])
-        (vPred, cProb), = fitClenchCnn([seqs[k] for k in blocks if k != b], [seqs[b]], args.cnn_epochs, args.crop,
-                                       device, args.clench_weight)
+        [(vPred, cProb)], _ = fitClenchCnn([seqs[k] for k in blocks if k != b], [seqs[b]], args.cnn_epochs,
+                                           args.crop, device, args.clench_weight)
         prob["CNN"][te] = cProb
         vel["CNN+clench"][te & mv] = vPred
         if not args.no_velocity_baseline:
@@ -383,6 +438,31 @@ def main() -> None:
              **{f"vel_{n.replace('+', '_')}": v for n, v in vel.items()})
     plotTraces(outDir, env, L, seg, prob, bursts, args.threshold, holdN)
     print(f"\n  wrote {outDir}")
+
+    if args.save_model:
+        _, (model, stats) = fitClenchCnn(list(seqs.values()), [], args.cnn_epochs, args.crop, device,
+                                         args.clench_weight)
+        commit = os.popen(f"git -C {REPO} rev-parse --short HEAD").read().strip()
+        os.makedirs(os.path.dirname(os.path.abspath(args.save_model)), exist_ok=True)
+        torch.save({
+            "state_dict": {k: v.cpu() for k, v in model.state_dict().items()},
+            "cnn_config": model.config,
+            "outputs": ["vx", "vy", "clench"],
+            **{k: torch.tensor(v, dtype=torch.float32) for k, v in stats.items()},  # tensors: loads with weights_only
+            "features": {"drop_channels": args.drop_channels, "channels": env.channels, "win_s": env.win_s,
+                         "step_s": env.step_s, "causal": True, "running_level_tau_s": 30.0, "log": True,
+                         "highpass_hz": 20.0, "lowpass_hz": None, "notch_hz": 60.0, "n_harmonics": 8,
+                         "ratios": False, "shared_norm": True, "start_scale": env.scale, "fs": env.fs},
+            "labels": {"kind": "planned cursor velocity (vx, vy) and clench (EMG burst)", "lag_ms": args.lag_ms},
+            "clench": {"threshold": args.threshold, "hold_ms": args.hold_ms, "rearm_windows": REARM_WINDOWS},
+            "training": {"session": f"{meta['subject']}_{meta['stamp']}", "blocks": [b + 1 for b in blocks],
+                         "epochs": args.cnn_epochs, "crop": args.crop, "seed": SEED, "git_commit": commit,
+                         # plain Python types only, so the checkpoint loads with weights_only=True
+                         "cv_scores": json.loads(json.dumps({"clicks": report["detectors"]["CNN"]["headline"],
+                                                             "velocity": report["velocity"].get("CNN+clench")},
+                                                            default=float))},
+        }, args.save_model)
+        print(f"  saved clench CNN checkpoint (trained on all {nBlocks} blocks) to {args.save_model}")
 
 
 def plotTraces(outDir, env, L, seg, prob, bursts, thr, holdN=0):

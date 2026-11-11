@@ -24,7 +24,8 @@ where the workspace is the square [-1, 1] x [-1, 1]):
 
 Optional keys:
 - "phases_ms.clench": after the target hold, the subject clenches their jaw for this
-  long, cued on screen, before the return (default: no clench). Open loop only;
+  long, cued on screen, before the return (default: no clench). In closed loop the
+  cursor stays frozen on the target during it;
 - "idleTrials": add one idle trial per block, in which the subject keeps their tongue
   still and the cursor stays at the centre (default false). Open loop only;
 - "instruction": line shown under START (default: no line);
@@ -39,7 +40,9 @@ Optional keys:
   null otherwise):
   - "decoder": {"path": decoder JSON, relative paths from the repository folder,
     "gain": multiplies decoded velocity, "deadZone": speeds below it count as zero,
-    "smoothing": moving average over this many decoder outputs};
+    "smoothing": moving average over this many decoder outputs, and for a clench
+    decoder (analysis/clench_detect.py --save-model) optionally "clickThreshold" and
+    "clickHold_ms", which override the click settings saved with the model};
   - "holdTolerance": how close counts as on the target or centre (workspace units);
   - "reachTimeout_ms": time allowed for the reach, and separately for the return.
   In closed loop, phases_ms.moveOut and moveBack are unused; the cursor ends those
@@ -97,6 +100,8 @@ _OPTIONAL = {
 }
 _SOURCES = ("scripted", "decoded")
 FINETUNE_KEYS = {"subject", "from", "closedLoopConfig"}
+DECODER_KEYS = {"path", "gain", "deadZone", "smoothing"}
+DECODER_CLICK_KEYS = {"clickThreshold", "clickHold_ms"}
 MIN_DECODED_START_MS = 10000
 
 
@@ -176,8 +181,8 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
     if not isinstance(out["idleTrials"], bool):
         return None, "'idleTrials' must be true or false."
     if out["source"] == "decoded":
-        if CLENCH_KEY in phases or out["idleTrials"] or out["finetune"] is not None:
-            return None, f"'phases_ms.{CLENCH_KEY}', 'idleTrials' and 'finetune' are for open-loop sessions only."
+        if out["idleTrials"] or out["finetune"] is not None:
+            return None, "'idleTrials' and 'finetune' are for open-loop sessions only."
         return _validateClosedLoop(out)
     for key in ("holdTolerance", "reachTimeout_ms", "decoder"):
         if out[key] is not None:
@@ -205,8 +210,9 @@ def _validateClosedLoop(out: dict) -> tuple[dict | None, str]:
     if out["start_ms"] < MIN_DECODED_START_MS:
         return None, f"Closed loop needs 'start_ms' >= {MIN_DECODED_START_MS}, to calibrate the decoder."
     d = out["decoder"]
-    if not isinstance(d, dict) or set(d) != {"path", "gain", "deadZone", "smoothing"}:
-        return None, "Closed loop needs 'decoder' with exactly: path, gain, deadZone, smoothing."
+    if not isinstance(d, dict) or not DECODER_KEYS <= set(d) or set(d) - DECODER_KEYS - DECODER_CLICK_KEYS:
+        return None, ("Closed loop needs 'decoder' with: path, gain, deadZone, smoothing, and optionally "
+                      "clickThreshold, clickHold_ms.")
     if not isinstance(d["path"], str) or not d["path"]:
         return None, "'decoder.path' must be a file path."
     if not _isNumber(d["gain"]) or d["gain"] <= 0:
@@ -215,6 +221,10 @@ def _validateClosedLoop(out: dict) -> tuple[dict | None, str]:
         return None, "'decoder.deadZone' must be a non-negative number."
     if not _isInt(d["smoothing"]) or d["smoothing"] < 1:
         return None, "'decoder.smoothing' must be a positive integer."
+    if "clickThreshold" in d and (not _isNumber(d["clickThreshold"]) or not 0 < d["clickThreshold"] < 1):
+        return None, "'decoder.clickThreshold' must be a number between 0 and 1."
+    if "clickHold_ms" in d and (not _isNumber(d["clickHold_ms"]) or d["clickHold_ms"] < 0):
+        return None, "'decoder.clickHold_ms' must be a non-negative number (milliseconds)."
     return out, ""
 
 

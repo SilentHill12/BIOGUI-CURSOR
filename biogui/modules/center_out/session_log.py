@@ -53,7 +53,8 @@ COLUMNS = [
     "decoded_vy",
 ]
 
-DECODER_COLUMNS = ["t_perf", "t_wall", "packet_acq_ts", "device_ts_us", "decoded_vx", "decoded_vy", "process_ms"]
+DECODER_COLUMNS = ["t_perf", "t_wall", "packet_acq_ts", "device_ts_us", "decoded_vx", "decoded_vy", "process_ms",
+                   "clench_p", "clench_engaged", "click"]  # the last three: clench decoders only, else empty
 
 _FLUSH_EVERY = 60
 
@@ -139,6 +140,7 @@ class SessionLogger:
         self._decoderFile = None
         self._decoderWriter = None
         self._decoderRows = 0
+        self._clicks: list[dict] = []
 
     @property
     def decoderPath(self) -> str:
@@ -200,15 +202,31 @@ class SessionLogger:
             self._rowsSinceFlush = 0
 
     def logDecoder(self, perf: float, wall_ms: float, acq_ts: float, device_ts_us: float,
-                   velocity: tuple[float, float], process_ms: float) -> None:
-        """One decoder output: when it came, from which packet, and how long it took."""
+                   velocity: tuple[float, float], process_ms: float, clench: float | None = None,
+                   engaged: bool | None = None, click: bool | None = None) -> None:
+        """
+        One decoder output: when it came, from which packet, and how long it took; for a
+        clench decoder also the clench probability, whether the cursor is frozen for a
+        clench, and whether a click fired on this output.
+        """
         if self._decoderWriter is None:
             return
+        flag = lambda b: "" if b is None else int(b)
         self._decoderWriter.writerow([f"{perf:.6f}", f"{wall_ms:.3f}", f"{acq_ts:.6f}", f"{device_ts_us:.0f}",
-                                      _fmt(velocity[0]), _fmt(velocity[1]), f"{process_ms:.3f}"])
+                                      _fmt(velocity[0]), _fmt(velocity[1]), f"{process_ms:.3f}",
+                                      _fmt(clench, 4), flag(engaged), flag(click)])
         self._decoderRows += 1
         if self._decoderRows % _FLUSH_EVERY == 0:
             self._decoderFile.flush()
+
+    def logClick(self, perf: float, wall_ms: float, device_ts_us: float, clench: float) -> None:
+        """A click: when, and what the task was showing (the latest segment)."""
+        seg = self._stateMachine.segments[-1] if self._stateMachine.segments else None
+        self._clicks.append({
+            "t_perf": perf, "t_task_s": perf - self._perf0, "t_wall_ms": wall_ms, "device_ts_us": device_ts_us,
+            "clench_p": clench, "segment": seg.kind if seg else None, "trial": seg.trial if seg else 0,
+            "target": seg.target if seg else 0, "phase": seg.phase if seg else 0,
+        })
 
     def close(self, reason: str) -> None:
         """Close the frame log and write the final session file."""
@@ -266,6 +284,7 @@ class SessionLogger:
             "frameIntervals": frameIntervalStats(self._frameTimes),
             "frameLog": os.path.basename(self.csvPath),
             "trials": list(getattr(sm, "results", [])),
+            **({"clicks": self._clicks} if self._clicks or "click" in self._extra else {}),
             **self._extra,
             "segments": segments,
         }

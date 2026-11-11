@@ -6,6 +6,8 @@ Same six phases and trigger codes as the open-loop task (state_machine.py):
   2 cue         fixed time, target lit, cursor frozen
   3 moveOut     until the cursor is within holdTolerance of the target, or the reach times out
   4 holdTarget  stay within tolerance for the hold time; leaving goes back to phase 3
+  7 clench      only if the config has phases_ms.clench: fixed time, CLENCH cued, cursor
+                frozen on the target (as in open loop), then the return
   5 moveBack    until the cursor is within holdTolerance of the centre, or the return times out
   6 holdEnd     stay at the centre for the hold time; leaving goes back to phase 5
 reachTimeout_ms applies from the first entry into phase 3 and, separately, phase 5.
@@ -35,7 +37,9 @@ import math
 from dataclasses import replace
 
 from .schedule import TrialSchedule, targetPosition
+from .config import CLENCH_KEY
 from .state_machine import (
+    CLENCH,
     CUE,
     HOLD_CENTER,
     HOLD_END,
@@ -178,6 +182,13 @@ class ClosedLoopStateMachine:
                     self._enter("trial", t_ms, MOVE_OUT)
                 elif elapsed >= self._phases["holdTarget"]:
                     self.hits += 1
+                    if CLENCH_KEY in self._phases:
+                        self._enter("trial", t_ms, CLENCH)
+                    else:
+                        self._returnStart = t_ms
+                        self._enter("trial", t_ms, MOVE_BACK)
+            elif phase == CLENCH:
+                if elapsed >= self._phases[CLENCH_KEY]:
                     self._returnStart = t_ms
                     self._enter("trial", t_ms, MOVE_BACK)
             elif phase == MOVE_BACK:
@@ -213,7 +224,7 @@ class ClosedLoopStateMachine:
             return TaskState(seg, self._kind, 0, 0, 0, seg.trigger, False, None, None, 0.0, 0.0,
                              recenter=recenter, cursorLive=False, outcome=outcome, hits=self.hits, returns=self.returns)
         tx, ty = self.targetPositions[seg.target]
-        reaching = seg.phase in (MOVE_OUT, HOLD_TARGET)
+        reaching = seg.phase in (MOVE_OUT, HOLD_TARGET, CLENCH)
         return TaskState(
             seg, "trial", seg.trial, seg.target, seg.phase, seg.trigger, seg.phase in LIT_PHASES, tx, ty,
             tx if reaching else 0.0, ty if reaching else 0.0,

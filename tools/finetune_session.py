@@ -18,6 +18,13 @@ The calibration is an open-loop (scripted) session, e.g. configs/center_out_4_ca
 Fine-tuning re-standardizes the inputs with the calibration's per-channel mean and SD
 and trains all weights (analysis/decoder_quickstart.finetuneCnn), with the model's own
 features (filters, channel ratios). Epochs scale as 1/blocks: 300 for 1 block, 150 for 2.
+
+A clench model (analysis/clench_detect.py --save-model, it has a "clench" entry) is
+fine-tuned with analysis/clench_detect.finetuneClenchCnn instead: velocity and clench
+together, inputs re-standardized with ONE mean and SD over all channels (no per-channel
+normalization), clench labelled from the calibration's EMG bursts; the calibration must
+have the clench phase. The check then also prints clicks ("clicks <model> hits/clenches
+false/min") with the model's click settings, which the new model keeps.
 """
 
 import argparse
@@ -127,30 +134,67 @@ def setConfigModel(configPath: str, modelPath: str) -> str:
     return m.group(2)
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("session", help="calibration cursor_session_<stamp>.json, or its kept folder sessions/<subject>/<stamp>")
-    p.add_argument("--subject", required=True, help="subject folder name in sessions/ (e.g. subject0)")
-    p.add_argument("--from", dest="base", required=True, help="CNN checkpoint (.pt) to fine-tune")
-    p.add_argument("--config", help="closed-loop config whose decoder path to set to the new model")
-    p.add_argument("--no-config", action="store_true", help="do not change any config")
-    p.add_argument("--out", help="output checkpoint (default models/<model>_ft_<stamp>.pt)")
-    p.add_argument("--epochs", type=int, help="fine-tuning epochs on all blocks (default 300 / number of blocks)")
-    p.add_argument("--no-check", action="store_true", help="skip the block-by-block check")
-    args = p.parse_args()
-    if not args.config and not args.no_config:
-        p.error("give --config to update, or --no-config")
+def finetuneClench(args, ck, folder, aligned, nTargets, device):
+    """
+    A clench CNN (analysis/clench_detect.py --save-model): velocity and the clench output are
+    fine-tuned together, inputs re-standardized with one mean and SD over all channels (as the
+    model was trained), clench labelled from the calibration's EMG bursts. The check also scores
+    clicks with the model's own click settings. Returns what main() saves.
+    """
+    from analysis.clench_detect import (clenchSequences, finetuneClenchCnn, loadClenchModel, pooledScores,
+                                        predictClench, sharedStats)
 
-    folder, aligned = keepAndAlign(args.session, args.subject)
-    session = json.loads(next(Path(folder).glob("*_cursor_session_*.json")).read_text(encoding="utf-8"))
-    if session["config"]["source"] != "scripted":
-        sys.exit("the calibration must be an open-loop (scripted) session")
-    nTargets = session["config"]["nTargets"]
+    f = ck["features"]
+    d = clenchSequences(aligned, f["drop_channels"], ck["labels"]["lag_ms"], f)
+    env, seqs, blocks, mv, seg, bursts = (d[k] for k in ("env", "seqs", "blocks", "mv", "seg", "bursts"))
+    if env.channels != f["channels"]:
+        sys.exit(f"channels {env.channels} differ from the model's {f['channels']}")
+    if not bursts:
+        sys.exit("the calibration has no clench phase: record it with phases_ms.clench "
+                 "(e.g. configs/center_out_4_calibration_subject2.json)")
+    nTrials = len(np.unique(env.trial[mv]))
+    epochs = args.epochs or EPOCHS_PER_6_BLOCKS * 6 // len(blocks)
+    thr, hold_ms = ck["clench"]["threshold"], ck["clench"]["hold_ms"]
+    holdN = int(round(hold_ms / 1000 / env.step_s))
+    print(f"calibration {Path(folder).parent.name}/{Path(folder).name}: {nTrials} trials, {len(bursts)} clenches in "
+          f"{len(blocks)} block(s) of 8; clench model {Path(args.base).name}; device {device}")
 
-    device = pickDevice()
-    if device.type != "cuda":
-        print(f"WARNING: no CUDA GPU found, fine-tuning on {device} (slower)")
-    ck = torch.load(REPO / args.base if not os.path.isabs(args.base) else args.base, map_location="cpu", weights_only=True)
+    check = {}
+    if not args.no_check and len(blocks) > 1:
+        Y, B = d["Yv"][mv], seg[mv]
+        info = (env.phase[mv], env.trial[mv], env.target[mv], nTargets)
+        names = ("as is", "re-standardized", "fine-tuned")
+        P = {k: np.full(Y.shape, np.nan) for k in names}
+        prob = {k: np.full(len(env.t_task), np.nan) for k in names}
+        ymu, ysd = ck["ymu"].numpy()[:, None], ck["ysd"].numpy()[:, None]
+        base = loadClenchModel(ck)
+        for b in blocks:
+            train = [seqs[x] for x in blocks if x != b]
+            for name, (mu_, sd_) in (("as is", (ck["mu"].numpy()[:, None], ck["sd"].numpy()[:, None])),
+                                     ("re-standardized", sharedStats(train))):
+                [(v, pc)] = predictClench(base, [seqs[b]], mu_, sd_, ymu, ysd)
+                P[name][B == b], prob[name][seg == b] = v, pc
+            [(v, pc)], _ = finetuneClenchCnn(ck, train, [seqs[b]], EPOCHS_PER_6_BLOCKS * 6 // len(train), CROP,
+                                             device)
+            P["fine-tuned"][B == b], prob["fine-tuned"][seg == b] = v, pc
+        print("check, each block scored by a model fine-tuned on the other(s):")
+        print(f"  {'':16s} {'±45°':>6s} {'±22.5°':>7s} {'reach trials':>13s}")
+        for name in names:
+            d45, d22, tr = score(Y, P[name], *info)
+            check[name] = {"dir45": d45, "dir22": d22, "reach_trials": tr}
+            print(f"  {name:16s} {d45:5.0f}% {d22:6.0f}% {tr:12.0f}%")
+        print(f"clicks, same models (threshold {thr}, hold {hold_ms:g} ms): clenches clicked, false clicks per minute")
+        for name in names:
+            r = pooledScores(env, seg, blocks, prob[name], bursts, thr, holdN)
+            check[name].update(click_hits=r["hits"], clenches=r["bursts"], false_per_min=float(r["false_per_min"]))
+            print(f"  clicks {name:16s} {r['hits']:3d}/{r['bursts']:<3d} {r['false_per_min']:5.2f}/min")
+
+    _, (model, stats) = finetuneClenchCnn(ck, [seqs[b] for b in blocks], [], epochs, CROP, device)
+    return model, stats, env, nTrials, epochs, check
+
+
+def finetuneVelocity(args, ck, folder, aligned, nTargets, device):
+    """The original path: a velocity CNN (decoder_quickstart.py --save-model). Returns what main() saves."""
     f = ck["features"]
     env = compute_envelopes(aligned, f["drop_channels"], win_s=f["win_s"], step_s=f["step_s"], causal=True,
                             highpass_hz=f.get("highpass_hz", 20.0), n_harmonics=f.get("n_harmonics", 8),
@@ -194,6 +238,36 @@ def main() -> None:
             print(f"  {name:16s} {d45:5.0f}% {d22:6.0f}% {tr:12.0f}%")
 
     _, (model, stats) = finetuneCnn(ck, [seqs[b] for b in blocks], [], epochs, CROP, device)
+    return model, stats, env, nTrials, epochs, check
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("session", help="calibration cursor_session_<stamp>.json, or its kept folder sessions/<subject>/<stamp>")
+    p.add_argument("--subject", required=True, help="subject folder name in sessions/ (e.g. subject0)")
+    p.add_argument("--from", dest="base", required=True, help="CNN checkpoint (.pt) to fine-tune")
+    p.add_argument("--config", help="closed-loop config whose decoder path to set to the new model")
+    p.add_argument("--no-config", action="store_true", help="do not change any config")
+    p.add_argument("--out", help="output checkpoint (default models/<model>_ft_<stamp>.pt)")
+    p.add_argument("--epochs", type=int, help="fine-tuning epochs on all blocks (default 300 / number of blocks)")
+    p.add_argument("--no-check", action="store_true", help="skip the block-by-block check")
+    args = p.parse_args()
+    if not args.config and not args.no_config:
+        p.error("give --config to update, or --no-config")
+
+    folder, aligned = keepAndAlign(args.session, args.subject)
+    session = json.loads(next(Path(folder).glob("*_cursor_session_*.json")).read_text(encoding="utf-8"))
+    if session["config"]["source"] != "scripted":
+        sys.exit("the calibration must be an open-loop (scripted) session")
+    nTargets = session["config"]["nTargets"]
+
+    device = pickDevice()
+    if device.type != "cuda":
+        print(f"WARNING: no CUDA GPU found, fine-tuning on {device} (slower)")
+    ck = torch.load(REPO / args.base if not os.path.isabs(args.base) else args.base, map_location="cpu", weights_only=True)
+    f = ck["features"]
+    finetune = finetuneClench if "clench" in ck else finetuneVelocity
+    model, stats, env, nTrials, epochs, check = finetune(args, ck, folder, aligned, nTargets, device)
     stamp = Path(folder).name
     out = Path(args.out) if args.out else REPO / "models" / f"{Path(args.base).stem}_ft_{stamp}.pt"
     out.parent.mkdir(parents=True, exist_ok=True)

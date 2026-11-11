@@ -158,6 +158,29 @@ The START screen calibrates the decoder, so it has to last at least 10 s, and th
 minus the mean over channels, which removes overall loudness). The live features read them from the checkpoint; older
 checkpoints load with the defaults (20 Hz high-pass, 8 notches, no ratios).
 
+**Jaw-clench clicks.** A clench decoder is the same causal CNN with a third output, the clench probability, trained
+on a `center_out_4` session with the clench phase:
+
+```bash
+python analysis/clench_detect.py Data/aligned/<subject>_<stamp>_aligned.npz --drop-channels 2 6 7 --save-model models/clench_<subject>_<stamp>.pt
+```
+
+It also scores clicks offline (leave-one-block-out) and saves the click settings with the model: a click fires once
+the probability has stayed above `--threshold` (default 0.8) for `--hold-ms` (default 100), and the next click needs
+the probability below half the threshold for 150 ms. Point a closed-loop config at the `.pt` like any CNN (example:
+`configs/center_out_closed_loop_clench_subject2.json`); `decoder.clickThreshold` / `decoder.clickHold_ms` in the config
+override the saved settings. Live, the cursor freezes from the first window above the threshold until the detector
+re-arms, each click flashes a white ring around the cursor and the window's edge, and the corner counts `clicks`.
+Clicks wait until the CNN has a full receptive field (~1.5 s after START). `"clench"` in `phases_ms` now also works in
+closed loop: after a held target, CLENCH is cued for that long with the cursor frozen on the target, then the return.
+The decoder log gains `clench_p`, `clench_engaged` and `click`, and the session file `click` (settings) and `clicks`
+(time, trial and phase of each). Inputs are standardized with one mean and SD over all channels (no per-channel
+normalization). The click rule is in `biogui/modules/center_out/click.py`, shared by the offline script.
+`tools/finetune_session.py` fine-tunes a clench model too (both outputs, shared normalization; the calibration must
+have the clench phase, e.g. `configs/center_out_4_calibration_subject2.json`), and its check adds `clicks` rows.
+Step by step on the lab PC: [CLENCH_LAB_RUNBOOK.md](CLENCH_LAB_RUNBOOK.md). `tools/check_channels.py` flags dead and
+duplicate channels against a model's; `tools/summarize_clicks.py` scores the clicks of a closed-loop run.
+
 **Daily calibration (fine-tuning).** A model from another day decodes poorly until it is calibrated on that day's EMG.
 Before a closed-loop run, with the headset on:
 

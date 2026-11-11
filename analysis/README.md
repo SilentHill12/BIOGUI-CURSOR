@@ -25,6 +25,7 @@ Run every command from the repository's top folder.
 | `relabel.py` | burst-timed labels (`velocity_models.py --relabel`); did not improve results on the first session |
 | `decoder_quickstart.py` | template for new decoders: ridge, PyTorch MLP and causal CNN, leave-one-block-out scores, predictions and loss curves; `--save-model` writes a CNN checkpoint |
 | `decode_with_checkpoint.py` | decodes an aligned session with a saved CNN checkpoint and scores it (`loadCnn()` in `decoder_quickstart.py` loads one) |
+| `clench_detect.py` | jaw-clench "click" detection on `center_out_4` sessions with the clench phase: simple / logistic / CNN with a clench output (jointly with velocity), click hits, latency and false clicks per minute, threshold and hold sweeps; `--save-model` writes a live clench decoder (see docs/CENTER_OUT.md) |
 | `plot_losses.py` | training and held-out loss per epoch for the MLP and CNN (needs `decoder_quickstart.py` losses) |
 
 ```bash

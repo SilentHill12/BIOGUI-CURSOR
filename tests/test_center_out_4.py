@@ -119,11 +119,14 @@ def test_bad_configs_are_refused(config4, change, message):
     assert cfg is None and message in err
 
 
-def test_closed_loop_refuses_clench_and_idle(config4):
+def test_closed_loop_refuses_idle_but_allows_clench(config4):
     decoded = {**config4, "source": "decoded", "start_ms": 15000, "holdTolerance": 0.1, "reachTimeout_ms": 8000,
                "decoder": {"path": "x.pt", "gain": 1, "deadZone": 0, "smoothing": 1}}
-    cfg, err = validateCenterOutConfig(decoded)
+    cfg, err = validateCenterOutConfig(decoded)  # idleTrials is true in center_out_4.json
     assert cfg is None and "open-loop" in err
+    cfg, err = validateCenterOutConfig({**decoded, "idleTrials": False})  # the clench phase alone is fine
+    assert cfg is not None, err
+    assert "clench" in cfg["phases_ms"]
 
 
 def test_eight_target_config_is_unchanged(config):

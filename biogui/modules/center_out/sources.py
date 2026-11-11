@@ -67,7 +67,8 @@ class DecodedSource(CursorSource):
       the cursor, so there is no jump at the edge of the zone;
     - gain: multiplies the velocity;
     - the cursor is clamped to the workspace [-1, 1] x [-1, 1].
-    The cursor only moves while live (see ClosedLoopStateMachine).
+    The cursor only moves while live (see ClosedLoopStateMachine) and not frozen
+    (setFrozen: while a jaw clench is detected, see click.py).
     """
 
     name = "decoded"
@@ -80,6 +81,7 @@ class DecodedSource(CursorSource):
         self._vx, self._vy = 0.0, 0.0  # after smoothing, dead zone and gain
         self._tLast: float | None = None
         self.live = False
+        self.frozen = False
         self.decoded = (0.0, 0.0)  # latest decoder output, as it came
 
     def setVelocity(self, vx: float, vy: float) -> None:
@@ -94,13 +96,17 @@ class DecodedSource(CursorSource):
     def setLive(self, live: bool) -> None:
         self.live = live
 
+    def setFrozen(self, frozen: bool) -> None:
+        """Hold the cursor still (a clench is under way) without changing what the task allows."""
+        self.frozen = frozen
+
     def recenter(self) -> None:
         self._x, self._y = 0.0, 0.0
         self._recent.clear()
         self._vx, self._vy = 0.0, 0.0
 
     def position(self, t: float) -> tuple[float, float]:
-        if self._tLast is not None and self.live and t > self._tLast:
+        if self._tLast is not None and self.live and not self.frozen and t > self._tLast:
             dt = t - self._tLast
             self._x = min(max(self._x + self._vx * dt, -1.0), 1.0)
             self._y = min(max(self._y + self._vy * dt, -1.0), 1.0)
