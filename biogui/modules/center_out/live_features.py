@@ -19,7 +19,17 @@ Each packet (raw, as written to the .bio):
 6. optionally ("ratios", with "log_inputs"): after the log, subtract the mean over
    channels, so the input is each channel relative to all of them and overall
    loudness drops out; with "level_input" too, that mean is appended as one more
-   input, so loudness (e.g. a jaw clench) is kept, apart from the pattern.
+   input, so loudness (e.g. a jaw clench) is kept, apart from the pattern;
+7. optionally ("bands", with "log_inputs"): for each [low, high] band, the filtered EMG
+   is band-passed too, and log(band RMS / full RMS) of every channel is appended: the
+   shape of each channel's spectrum, which overall amplitude does not change;
+8. optionally ("td_features", with "log_inputs"): classic time-domain EMG features of each
+   channel's filtered window, appended per channel in the order given: "mav" (mean
+   absolute value), "ll" (line length: mean absolute sample-to-sample change), "energy"
+   (sum of squares; its log is 2 log RMS plus a constant, so it repeats the RMS input) and
+   "zc" (zero crossings per second / 100). The amplitude ones are normalized like the RMS
+   (log, over the global scale and running level; with "ratios", minus their mean over
+   channels); "zc" is not logged.
 
 Pure Python + numpy/scipy, no Qt.
 
@@ -55,6 +65,8 @@ DEFAULT_SPEC = {
     "log_inputs": False,  # log of the normalized envelopes (e.g. for an MLP)
     "ratios": False,  # with log_inputs: subtract the mean over channels (log of channel / geometric mean)
     "level_input": False,  # with ratios: append the subtracted mean (overall log level) as one more input
+    "bands": [],  # with log_inputs: [[low_hz, high_hz], ...]; appends log(band RMS / RMS) per channel and band
+    "td_features": [],  # with log_inputs: any of "mav", "ll", "energy", "zc"; appended per channel
     "input_mean": 0.0,  # ONE mean and ONE std over all channels, applied after the log
     "input_std": 1.0,
 }
@@ -102,14 +114,25 @@ class LiveFeatures:
                 sections.append(tf2sos(*iirnotch(f0, Q=30, fs=fs)))
         self._sos = np.vstack(sections)
         self._zi = None
+        self._bands = [tuple(map(float, b)) for b in self.spec["bands"]]
+        if self._bands and not self.spec["log_inputs"]:
+            raise ValueError("bands need log_inputs")
+        self._bandSos = [butter(4, b, btype="bandpass", fs=fs, output="sos") for b in self._bands]
+        self._bandZi = None
+        self._td = list(self.spec["td_features"])
+        if set(self._td) - {"mav", "ll", "energy", "zc"}:
+            raise ValueError(f"unknown time-domain features: {sorted(set(self._td) - {'mav', 'll', 'energy', 'zc'})}")
+        if self._td and not self.spec["log_inputs"]:
+            raise ValueError("td_features need log_inputs")
 
         self._packets = 0
         self._period = None  # us per block
         self._prevTs = None  # headset time of the last block received
         self._prevSample = None  # last raw sample received (all kept channels)
 
-        self._sq = np.zeros((0, len(self.channels)))  # squared filtered samples not yet out of the window
+        self._sq = np.zeros((0, len(self.channels) * (1 + len(self._bands))))  # squared filtered samples not yet out of the window
         self._ts = np.zeros(0)  # their headset times
+        self._raw = np.zeros((0, len(self.channels)))  # filtered samples, for td_features
         self._total = 0  # samples through the filters so far
 
         self._calib: list[np.ndarray] = []
@@ -127,7 +150,8 @@ class LiveFeatures:
 
     @property
     def inputSize(self) -> int:
-        return (len(self.channels) + bool(self.spec["level_input"])) * (self.spec["history"] + 1)
+        nCh = len(self.channels)
+        return (nCh * (1 + len(self._bands) + len(self._td)) + bool(self.spec["level_input"])) * (self.spec["history"] + 1)
 
     def finishCalibration(self) -> None:
         """Call when the START screen ends; takes effect once enough windows have arrived."""
@@ -193,13 +217,28 @@ class LiveFeatures:
 
     # ---------- Features ----------
 
-    def _input(self, rms: np.ndarray) -> np.ndarray | None:
+    def _timeDomain(self, w: np.ndarray) -> dict:
+        """Time-domain features of a window of filtered samples (nSamples, nCh)."""
+        out = {}
+        for name in self._td:
+            if name == "mav":
+                out[name] = np.abs(w).mean(axis=0)
+            elif name == "ll":
+                out[name] = np.abs(np.diff(w, axis=0)).mean(axis=0)
+            elif name == "energy":
+                out[name] = (w**2).sum(axis=0)
+            else:  # zero crossings per second, / 100
+                out[name] = (np.signbit(w[1:]) != np.signbit(w[:-1])).sum(axis=0) / (len(w) / self.spec["fs"]) / 100
+        return out
+
+    def _input(self, rms: np.ndarray, bandRms: np.ndarray | None = None, td: dict | None = None) -> np.ndarray | None:
         self._tryFinishCalibration()
         if not self.calibrated:
             self._calib.append(rms)
             self._tryFinishCalibration()
             return None
         env = rms / self.scale
+        level0 = self._level
         current = env / self._level
         # The level only uses windows before this one, then takes this one in
         a = self.spec["step_s"] / self.spec["level_tau_s"]
@@ -211,6 +250,17 @@ class LiveFeatures:
                 current = current - level
                 if self.spec["level_input"]:
                     current = np.append(current, level)
+            if self._bands:
+                shape = np.log(np.maximum(bandRms, 1e-9)) - np.log(np.maximum(rms, 1e-9))[None, :]
+                current = np.concatenate([current, shape.ravel()])
+            for name in self._td:
+                if name == "zc":
+                    v = td[name]
+                else:
+                    v = np.log(np.maximum(td[name], 1e-12)) - np.log(self.scale) - np.log(level0)
+                    if self.spec["ratios"]:
+                        v = v - v.mean()
+                current = np.concatenate([current, v])
             current = (current - self.spec["input_mean"]) / self.spec["input_std"]
         n = self.spec["history"]
         previous = list(self._history)
@@ -242,10 +292,21 @@ class LiveFeatures:
         if self._zi is None:
             self._zi = np.einsum("sk,c->skc", sosfilt_zi(self._sos), raw[0])  # settled on the first sample
         filt, self._zi = sosfilt(self._sos, raw, axis=0, zi=self._zi)
+        nCh = filt.shape[1]
+        if self._bands:
+            if self._bandZi is None:
+                self._bandZi = [np.einsum("sk,c->skc", sosfilt_zi(b), filt[0]) for b in self._bandSos]
+            parts = [filt]
+            for i, b in enumerate(self._bandSos):
+                bf, self._bandZi[i] = sosfilt(b, filt, axis=0, zi=self._bandZi[i])
+                parts.append(bf)
+            filt = np.hstack(parts)  # (n, nCh * (1 + nBands)): full band first
 
         # A window ends at every multiple of the step, counted in samples since the start,
         # so the windows do not depend on how the EMG is cut into packets
         self._sq = np.vstack([self._sq, filt**2])
+        if self._td:
+            self._raw = np.vstack([self._raw, filt[:, :nCh]])
         self._ts = np.concatenate([self._ts, sampleTs])
         newTotal = self._total + len(filt)
         bufStart = newTotal - len(self._sq)
@@ -253,10 +314,15 @@ class LiveFeatures:
         end = (self._total // self._stepN + 1) * self._stepN
         while end <= newTotal:
             if end >= self._winN:
-                rms = np.sqrt(self._sq[end - bufStart - self._winN : end - bufStart].mean(axis=0))
-                out.append(LiveWindow(float(self._ts[end - bufStart - 1]), rms, self._input(rms)))
+                allRms = np.sqrt(self._sq[end - bufStart - self._winN : end - bufStart].mean(axis=0))
+                rms = allRms[:nCh]
+                bandRms = allRms[nCh:].reshape(len(self._bands), nCh) if self._bands else None
+                td = self._timeDomain(self._raw[end - bufStart - self._winN : end - bufStart]) if self._td else None
+                out.append(LiveWindow(float(self._ts[end - bufStart - 1]), rms, self._input(rms, bandRms, td)))
                 self.stats["windows"] += 1
             end += self._stepN
         self._total = newTotal
         self._sq, self._ts = self._sq[-self._winN :], self._ts[-self._winN :]
+        if self._td:
+            self._raw = self._raw[-self._winN :]
         return out
