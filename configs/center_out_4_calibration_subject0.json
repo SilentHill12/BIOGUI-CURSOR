@@ -12,5 +12,5 @@
   "seed": null,
   "source": "scripted",
   "instruction": "Calibration. Follow the blue dot with your tongue tip. On CLENCH, clench your jaw until the word goes away.",
-  "finetune": {"subject": "subject0", "from": "models/clench_subject0_2026-11-08_16-16-10.pt", "closedLoopConfig": "configs/center_out_closed_loop_clench_subject0.json"}
+  "finetune": {"subject": "subject0", "from": "models/clench_subject0_2026-11-08_two_sessions_level_ratios.pt", "closedLoopConfig": "configs/center_out_closed_loop_clench_subject0.json"}
 }

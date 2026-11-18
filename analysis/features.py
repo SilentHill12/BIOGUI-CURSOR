@@ -13,6 +13,11 @@ Steps:
    samples;
 3. labels: the planned cursor at (window centre - lag), i.e. the EMG at time t is
    paired with where the cursor was `lag` earlier (the subject tracks with a delay).
+
+Headset drops: a window with no samples at all (inside a long gap) repeats the previous
+window, so the log of its envelope stays finite. Phases that lost more than
+`max_phase_drop` of their samples are marked in `dropped`; training and fine-tuning give
+those windows no labels (they stay in the sequences as input context).
 """
 
 from __future__ import annotations
@@ -44,6 +49,8 @@ class Envelopes:
     # for labels
     _t_samples: np.ndarray
     _planned: np.ndarray  # (nSamples, 2)
+    # (nWin,) the window's phase (or START screen / rest) lost more than max_phase_drop of its samples
+    dropped: np.ndarray | None = None
 
     def labels(self, lag_s: float) -> np.ndarray:
         """
@@ -76,6 +83,26 @@ def _filters(fs: float, highpass_hz: float, notch_hz: float, n_harmonics: int, l
     return np.vstack(sos)
 
 
+def phaseDropFraction(t: np.ndarray, kind: np.ndarray, trial: np.ndarray, phase: np.ndarray,
+                      fs: float) -> tuple[np.ndarray, np.ndarray]:
+    """
+    (segment of each sample, fraction of samples missing in each segment). A segment is a run of
+    samples with the same (kind, trial, phase); it spans from its first sample to the next
+    segment's first sample, so a gap counts towards the segment it starts in. Missing = 1 -
+    samples present / (span x fs). Outside the task (kind 0) the fraction is 0.
+    """
+    key = np.column_stack([kind, trial, phase])
+    change = np.r_[True, np.any(key[1:] != key[:-1], axis=1)]
+    seg = np.cumsum(change) - 1
+    starts = np.nonzero(change)[0]
+    ends = np.r_[starts[1:], len(t)]
+    tEnd = np.r_[t[starts[1:]], t[-1] + 1 / fs]
+    span = (tEnd - t[starts]) * fs
+    frac = np.clip(1 - (ends - starts) / np.maximum(span, 1), 0, 1)
+    frac[kind[starts] == 0] = 0.0
+    return seg, frac
+
+
 def compute_envelopes(
     aligned_path: str,
     drop_channels: list[int] = (),
@@ -86,6 +113,7 @@ def compute_envelopes(
     n_harmonics: int = 8,
     causal: bool = False,
     lowpass_hz: float | None = None,
+    max_phase_drop: float = 0.1,
 ) -> Envelopes:
     """
     causal=False (offline): zero-phase filters, windows centred on their time, global
@@ -93,6 +121,8 @@ def compute_envelopes(
     forward only, each window covers the win_s BEFORE its time, and the global scale
     comes from the START screen only (the first seconds of the session).
     lowpass_hz: optional low-pass cutoff (None: no low-pass).
+    max_phase_drop: phases missing more than this fraction of their samples are marked in
+    `dropped` (see the module docstring).
     """
     d = np.load(aligned_path)
     meta = json.loads(str(d["meta"]))
@@ -126,10 +156,17 @@ def compute_envelopes(
     i1 = np.searchsorted(t, centres + after, side="right" if causal else "left")
     n = np.maximum(i1 - i0, 1)
     rms = np.sqrt((csum[i1] - csum[i0]) / n[:, None])
+    # Windows with no samples (inside a long gap) repeat the previous window
+    # (and leading empty windows the first non-empty one)
+    full = np.nonzero(i1 > i0)[0]
+    if len(full) and len(full) < len(rms):
+        rms = rms[full[np.clip(np.searchsorted(full, np.arange(len(rms)), side="right") - 1, 0, None)]]
 
     # Labels at the window times
     idx = np.clip(np.searchsorted(t, centres), 0, len(t) - 1)
     kind, trial, target, phase = (d[k][idx] for k in ("kind", "trial", "target", "phase"))
+    sampleSeg, dropFrac = phaseDropFraction(t, d["kind"], d["trial"], d["phase"], fs)
+    dropped = dropFrac[sampleSeg[idx]] > max_phase_drop
 
     # 3. One global scale for all channels: median RMS during rests (offline) or during
     #    the START screen (causal: only what a live decoder has seen before the trials)
@@ -139,5 +176,5 @@ def compute_envelopes(
     return Envelopes(
         rms=rms / scale, t_task=centres, kind=kind, trial=trial, target=target, phase=phase,
         channels=keep, scale=scale, fs=fs, win_s=win_s, step_s=step_s,
-        _t_samples=t, _planned=np.column_stack([d["planned_x"], d["planned_y"]]),
+        _t_samples=t, _planned=np.column_stack([d["planned_x"], d["planned_y"]]), dropped=dropped,
     )

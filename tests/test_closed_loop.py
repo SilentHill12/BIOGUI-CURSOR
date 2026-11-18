@@ -450,3 +450,21 @@ def test_module_end_to_end_with_fake_emg(qapp, clConfig, tmp_path):
     assert ctrl.calls[-1] == 0
     assert math.isfinite(float(dec[-1]["process_ms"]))
     assert module._emgController is None and module._liveFeatures is None  # let go of the stream at the end
+
+
+def test_level_input_appends_the_mean_log_level():
+    emg, ts = fake_stream(4000)
+    spec = {**SPEC, "log_inputs": True}
+    plain = LiveFeatures([0, 1, 2, 3], spec)
+    both = LiveFeatures([0, 1, 2, 3], {**spec, "ratios": True, "level_input": True})
+    assert both.inputSize == 5
+    xp = np.array([w.x for w in feed(plain, emg, ts, 40) if w.x is not None])
+    xb = np.array([w.x for w in feed(both, emg, ts, 40) if w.x is not None])
+    m = xp.mean(1, keepdims=True)
+    # Ratios first, then the level they removed: together they hold the same information as the plain logs
+    assert np.allclose(xb, np.hstack([xp - m, m]))
+
+
+def test_level_input_needs_ratios():
+    with pytest.raises(ValueError):
+        LiveFeatures([0, 1], {**SPEC, "log_inputs": True, "level_input": True})

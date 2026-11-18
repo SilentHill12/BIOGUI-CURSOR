@@ -42,7 +42,7 @@ def decodeSession(model, ckpt, aligned):
                             lowpass_hz=f.get("lowpass_hz"))
     if env.channels != f["channels"]:
         raise ValueError(f"channels {env.channels} differ from the checkpoint's {f['channels']}")
-    X = logInputs(env, f.get("ratios", False), f["running_level_tau_s"])
+    X = logInputs(env, f.get("ratios", False), f["running_level_tau_s"], f.get("level_input", False))
     x = (torch.tensor(X.T, dtype=torch.float32) - ckpt["mu"][:, None]) / ckpt["sd"][:, None]
     with torch.no_grad():
         v = model(x[None].to(next(model.parameters()).device))[0].cpu()
@@ -58,7 +58,7 @@ def main() -> None:
 
     model, ckpt = loadCnn(args.checkpoint)
     V, env = decodeSession(model, ckpt, args.aligned)
-    m = (env.kind == KIND_TRIAL) & (args.include_block1 | (env.block != 0))
+    m = (env.kind == KIND_TRIAL) & (args.include_block1 | (env.block != 0)) & ~env.dropped
     Y = velocity(env, ckpt["labels"]["lag_ms"] / 1000)[m][:, :2]
     s = r2(Y, V[m])
     t = ckpt["training"]

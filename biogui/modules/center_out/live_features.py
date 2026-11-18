@@ -18,7 +18,8 @@ Each packet (raw, as written to the .bio):
    Both divide all channels alike, so relative channel amplitude is kept;
 6. optionally ("ratios", with "log_inputs"): after the log, subtract the mean over
    channels, so the input is each channel relative to all of them and overall
-   loudness drops out.
+   loudness drops out; with "level_input" too, that mean is appended as one more
+   input, so loudness (e.g. a jaw clench) is kept, apart from the pattern.
 
 Pure Python + numpy/scipy, no Qt.
 
@@ -53,6 +54,7 @@ DEFAULT_SPEC = {
     "history": 0,  # previous windows stacked after the current one
     "log_inputs": False,  # log of the normalized envelopes (e.g. for an MLP)
     "ratios": False,  # with log_inputs: subtract the mean over channels (log of channel / geometric mean)
+    "level_input": False,  # with ratios: append the subtracted mean (overall log level) as one more input
     "input_mean": 0.0,  # ONE mean and ONE std over all channels, applied after the log
     "input_std": 1.0,
 }
@@ -89,6 +91,8 @@ class LiveFeatures:
 
         if self.spec["ratios"] and not self.spec["log_inputs"]:
             raise ValueError("channel ratios need log_inputs")
+        if self.spec["level_input"] and not self.spec["ratios"]:
+            raise ValueError("level_input needs ratios")
         sections = [butter(4, self.spec["highpass_hz"], btype="highpass", fs=fs, output="sos")]
         if self.spec["lowpass_hz"]:
             sections.append(butter(4, self.spec["lowpass_hz"], btype="lowpass", fs=fs, output="sos"))
@@ -123,7 +127,7 @@ class LiveFeatures:
 
     @property
     def inputSize(self) -> int:
-        return len(self.channels) * (self.spec["history"] + 1)
+        return (len(self.channels) + bool(self.spec["level_input"])) * (self.spec["history"] + 1)
 
     def finishCalibration(self) -> None:
         """Call when the START screen ends; takes effect once enough windows have arrived."""
@@ -203,7 +207,10 @@ class LiveFeatures:
         if self.spec["log_inputs"]:
             current = np.log(np.maximum(current, 1e-9))
             if self.spec["ratios"]:
-                current = current - current.mean()
+                level = current.mean()
+                current = current - level
+                if self.spec["level_input"]:
+                    current = np.append(current, level)
             current = (current - self.spec["input_mean"]) / self.spec["input_std"]
         n = self.spec["history"]
         previous = list(self._history)

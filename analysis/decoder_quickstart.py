@@ -145,15 +145,19 @@ def fitMlp(Xtr, Ytr, Xte, Yte, epochs, device, sharedNorm=False):
         return model(Xt).cpu().numpy() * ysd + ymu, np.array(losses), (model, stats)
 
 
-def logInputs(env, ratios=False, tau_s=30.0):
+def logInputs(env, ratios=False, tau_s=30.0, level=False):
     """
     Model inputs per window, (nWin, C): log(rms / running level). With ratios, minus the
     mean over channels at each window, i.e. the log of each channel over the geometric
     mean of all of them, which removes overall loudness and keeps the pattern across
-    channels. The live features (live_features.py, "ratios") compute the same.
+    channels. With level too, that mean is appended as one more column, (nWin, C + 1).
+    The live features (live_features.py, "ratios", "level_input") compute the same.
     """
     L = np.log(env.rms / running_level(env, tau_s)[:, None])
-    return L - L.mean(1, keepdims=True) if ratios else L
+    if not ratios:
+        return L
+    m = L.mean(1, keepdims=True)
+    return np.hstack([L - m, m]) if level else L - m
 
 
 def blockSequences(env, F, Y, m):
@@ -327,7 +331,7 @@ def main() -> None:
                             n_harmonics=args.harmonics, lowpass_hz=args.lowpass)
     L = logInputs(env, args.ratios)
     X = stack_history(L, HISTORY)  # current + 3 previous windows
-    m = (env.kind == KIND_TRIAL) & (args.include_block1 | (env.block != 0))
+    m = (env.kind == KIND_TRIAL) & (args.include_block1 | (env.block != 0)) & ~env.dropped
     Yfull = velocity(env, args.lag_ms / 1000)[:, :2]  # planned (vx, vy)
     seqs = blockSequences(env, L, Yfull, m)  # CNN input: (C, T) per block, no stacked history
     X, blocks, Y = X[m], env.block[m], Yfull[m]

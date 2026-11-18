@@ -21,8 +21,8 @@ features (filters, channel ratios). Epochs scale as 1/blocks: 300 for 1 block, 1
 
 A clench model (analysis/clench_detect.py --save-model, it has a "clench" entry) is
 fine-tuned with analysis/clench_detect.finetuneClenchCnn instead: velocity and clench
-together, inputs re-standardized with ONE mean and SD over all channels (no per-channel
-normalization), clench labelled from the calibration's EMG bursts; the calibration must
+together, inputs re-standardized as the model was trained (one mean and SD over all
+channels, or per input for a --level-ratios model), clench labelled from the calibration's EMG bursts; the calibration must
 have the clench phase. The check then also prints clicks ("clicks <model> hits/clenches
 false/min") with the model's click settings, which the new model keeps.
 """
@@ -121,6 +121,14 @@ def score(Y, P, phase, trial, target, nTargets):
     return cone(Y[mv], P[mv], 45), cone(Y[mv], P[mv], 22.5), (100 * ok / n if n else float("nan"))
 
 
+def printDropped(env) -> None:
+    """Report the phases left out for headset gaps (features.compute_envelopes' max_phase_drop)."""
+    if env.dropped.any():
+        trials = sorted({int(x) for x in env.trial[env.dropped & (env.trial > 0)]})
+        print(f"headset gaps: {env.dropped.sum() * env.step_s:.1f} s of phases with over 10% of samples missing, "
+              f"left out of training and scoring (trials {trials})")
+
+
 def setConfigModel(configPath: str, modelPath: str) -> str:
     """Replace the decoder path in a closed-loop config, leaving the rest of the file as written. Returns the old path."""
     with open(configPath, encoding="utf-8", newline="") as fh:  # newline="": keep the file's line endings
@@ -142,7 +150,7 @@ def finetuneClench(args, ck, folder, aligned, nTargets, device):
     clicks with the model's own click settings. Returns what main() saves.
     """
     from analysis.clench_detect import (clenchSequences, finetuneClenchCnn, loadClenchModel, pooledScores,
-                                        predictClench, sharedStats)
+                                        inputStats, predictClench)
 
     f = ck["features"]
     d = clenchSequences(aligned, f["drop_channels"], ck["labels"]["lag_ms"], f)
@@ -153,6 +161,7 @@ def finetuneClench(args, ck, folder, aligned, nTargets, device):
         sys.exit("the calibration has no clench phase: record it with phases_ms.clench "
                  "(e.g. configs/center_out_4_calibration_subject2.json)")
     nTrials = len(np.unique(env.trial[mv]))
+    printDropped(env)
     epochs = args.epochs or EPOCHS_PER_6_BLOCKS * 6 // len(blocks)
     thr, hold_ms = ck["clench"]["threshold"], ck["clench"]["hold_ms"]
     holdN = int(round(hold_ms / 1000 / env.step_s))
@@ -171,7 +180,7 @@ def finetuneClench(args, ck, folder, aligned, nTargets, device):
         for b in blocks:
             train = [seqs[x] for x in blocks if x != b]
             for name, (mu_, sd_) in (("as is", (ck["mu"].numpy()[:, None], ck["sd"].numpy()[:, None])),
-                                     ("re-standardized", sharedStats(train))):
+                                     ("re-standardized", inputStats(train, f.get("shared_norm", True)))):
                 [(v, pc)] = predictClench(base, [seqs[b]], mu_, sd_, ymu, ysd)
                 P[name][B == b], prob[name][seg == b] = v, pc
             [(v, pc)], _ = finetuneClenchCnn(ck, train, [seqs[b]], EPOCHS_PER_6_BLOCKS * 6 // len(train), CROP,
@@ -184,8 +193,9 @@ def finetuneClench(args, ck, folder, aligned, nTargets, device):
             check[name] = {"dir45": d45, "dir22": d22, "reach_trials": tr}
             print(f"  {name:16s} {d45:5.0f}% {d22:6.0f}% {tr:12.0f}%")
         print(f"clicks, same models (threshold {thr}, hold {hold_ms:g} ms): clenches clicked, false clicks per minute")
+        scored = np.where(env.dropped, -1, seg)  # no clicks scored in dropped phases
         for name in names:
-            r = pooledScores(env, seg, blocks, prob[name], bursts, thr, holdN)
+            r = pooledScores(env, scored, blocks, prob[name], bursts, thr, holdN)
             check[name].update(click_hits=r["hits"], clenches=r["bursts"], false_per_min=float(r["false_per_min"]))
             print(f"  clicks {name:16s} {r['hits']:3d}/{r['bursts']:<3d} {r['false_per_min']:5.2f}/min")
 
@@ -201,12 +211,13 @@ def finetuneVelocity(args, ck, folder, aligned, nTargets, device):
                             lowpass_hz=f.get("lowpass_hz"))
     if env.channels != f["channels"]:
         sys.exit(f"channels {env.channels} differ from the model's {f['channels']}")
-    L = logInputs(env, f.get("ratios", False), f["running_level_tau_s"])
+    L = logInputs(env, f.get("ratios", False), f["running_level_tau_s"], f.get("level_input", False))
     Yfull = velocity(env, ck["labels"]["lag_ms"] / 1000)[:, :2]
-    m = env.kind == KIND_TRIAL  # every block: a calibration is short, so the first block is used too
+    m = (env.kind == KIND_TRIAL) & ~env.dropped  # every block: a calibration is short, so block 1 is used too
     seqs = blockSequences(env, L, Yfull, m)
     blocks = sorted(seqs)
     nTrials = len(np.unique(env.trial[m]))
+    printDropped(env)
     epochs = args.epochs or EPOCHS_PER_6_BLOCKS * 6 // len(blocks)
     print(f"calibration {Path(folder).parent.name}/{Path(folder).name}: {nTrials} trials in {len(blocks)} block(s) of 8; "
           f"model {Path(args.base).name}; device {device}")

@@ -178,7 +178,23 @@ The decoder log gains `clench_p`, `clench_engaged` and `click`, and the session 
 normalization). The click rule is in `biogui/modules/center_out/click.py`, shared by the offline script.
 `tools/finetune_session.py` fine-tunes a clench model too (both outputs, shared normalization; the calibration must
 have the clench phase, e.g. `configs/center_out_4_calibration_subject2.json`), and its check adds `clicks` rows.
-Step by step on the lab PC: [CLENCH_LAB_RUNBOOK.md](CLENCH_LAB_RUNBOOK.md). `tools/check_channels.py` flags dead and
+Step by step on the lab PC: [CLENCH_LAB_RUNBOOK.md](CLENCH_LAB_RUNBOOK.md).
+
+`clench_detect.py --level-ratios` gives the CNN channel ratios (each channel's log envelope minus the mean over
+channels) plus that mean as one more input (overall loudness, where the clench is), each standardized on its own;
+`--extra <aligned ...>` adds more sessions to training (only the first is scored). On subject0 (2026-11-17) this
+decoded direction on a new day far better than the plain log envelopes (83% vs 67% within ±22.5° on that day's
+calibration) with the same clicks. A checkpoint with it has 14 inputs for 13 channels; BIOGUI must be restarted after
+updating to this code, since the live features are loaded at start.
+
+**Diagonals.** A model trained on the four cardinal targets does not decode diagonals (subject0, 2026-11-17: 17% of
+diagonal move-out windows within ±22.5°, against 67% when trained on diagonals too; `analysis/diagonal_test.py`).
+Use 8-target sessions for that: `configs/center_out_8_clench.json` (64 trials with the clench, open loop),
+`configs/center_out_8_calibration_subject0.json` and `configs/center_out_8_closed_loop_clench_subject0.json`.
+
+**Headset drops in training data.** Phases (and rests) missing more than 10% of their samples get no labels in
+training and fine-tuning, and no click scoring; their EMG stays as input context (`compute_envelopes(...,
+max_phase_drop=0.1)`). A window inside a gap repeats the previous window. `tools/check_channels.py` flags dead and
 duplicate channels against a model's; `tools/summarize_clicks.py` scores the clicks of a closed-loop run.
 
 **Daily calibration (fine-tuning).** A model from another day decodes poorly until it is calibrated on that day's EMG.
