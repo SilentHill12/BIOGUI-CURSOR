@@ -62,6 +62,7 @@ from analysis.decoder_quickstart import (  # noqa: E402
     FINETUNE_LR, SEED, CausalConv1d, cutCrops, fitCnn, logInputs, pickDevice,
 )
 from analysis.features import KIND_TRIAL, compute_envelopes  # noqa: E402
+from analysis.live_envelopes import live_envelopes  # noqa: E402
 from analysis.velocity_models import HISTORY, scores, stack_history  # noqa: E402
 from biogui.modules.center_out.click import DEFAULT_REARM_WINDOWS, ClickDetector  # noqa: E402
 
@@ -183,6 +184,44 @@ def pooledScores(env, seg, blocks, P, bursts, thr, holdN) -> dict:
             "latency_ms_median": float(np.median(lat) * 1000) if lat else None,
             "latency_ms_p90": float(np.percentile(lat, 90) * 1000) if lat else None,
             "false_where": where_}
+
+
+THRESHOLDS = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+
+
+def bestThreshold(env, seg, blocks, P, bursts, holdN, thrs=THRESHOLDS) -> float:
+    """Threshold with the most hits minus false clicks over the given blocks (ties: the higher one)."""
+    def gain(t):
+        r = pooledScores(env, seg, blocks, P, bursts, t, holdN)
+        return r["hits"] - r["false"], t
+    return max(thrs, key=gain)
+
+
+def nestedThresholdScores(env, seg, blocks, P, bursts, holdN, thrs=THRESHOLDS) -> dict:
+    """
+    Click scores with the threshold chosen WITHOUT the block being scored: for each held-out
+    block, the threshold is the best one (hits minus false clicks) over the other blocks'
+    held-out probabilities, then that block is scored at it. Pooled over blocks.
+    """
+    per, chosen = [], []
+    for b in blocks:
+        t = bestThreshold(env, seg, [k for k in blocks if k != b], P, bursts, holdN, thrs)
+        chosen.append(t)
+        per.append(pooledScores(env, seg, [b], P, bursts, t, holdN))
+    lat = []
+    for b, t in zip(blocks, chosen):
+        idx = np.nonzero(seg == b)[0]
+        lat += eventScores(env, idx, P[idx], bursts, t, holdN)["latencies_s"]
+    false = sum(r["false"] for r in per)
+    minutes = sum(eventScores(env, np.nonzero(seg == b)[0], P[seg == b], bursts, 0.5, holdN)["minutes"] for b in blocks)
+    where_ = {}
+    for r in per:
+        for k, v in r["false_where"].items():
+            where_[k] = where_.get(k, 0) + v
+    return {"threshold": "nested", "thresholds_chosen": chosen, "hits": sum(r["hits"] for r in per),
+            "bursts": sum(r["bursts"] for r in per), "false": false, "false_per_min": false / minutes,
+            "latency_ms_median": float(np.median(lat) * 1000) if lat else None,
+            "latency_ms_p90": float(np.percentile(lat, 90) * 1000) if lat else None, "false_where": where_}
 
 
 # ---------------------------------------------------------------- models
@@ -317,9 +356,15 @@ def clenchSequences(aligned, dropChannels, lag_ms, features=None):
     seg (block of each window), blocks and seqs {block: (X, Yv, mv, yc)}.
     """
     f = features or {}
-    env = compute_envelopes(aligned, dropChannels, win_s=f.get("win_s", 0.2), step_s=f.get("step_s", 0.05),
-                            causal=True, highpass_hz=f.get("highpass_hz", 20.0), n_harmonics=f.get("n_harmonics", 8),
-                            lowpass_hz=f.get("lowpass_hz"))
+    if f.get("source", "live") == "live":  # the live decoder's own feature code (analysis/live_envelopes.py)
+        env = live_envelopes(aligned, dropChannels, win_s=f.get("win_s", 0.2), step_s=f.get("step_s", 0.05),
+                             highpass_hz=f.get("highpass_hz", 20.0), n_harmonics=f.get("n_harmonics", 8),
+                             lowpass_hz=f.get("lowpass_hz"), level_tau_s=f.get("running_level_tau_s", 30.0),
+                             ratios=f.get("ratios", False), level_input=f.get("level_input", False))
+    else:
+        env = compute_envelopes(aligned, dropChannels, win_s=f.get("win_s", 0.2), step_s=f.get("step_s", 0.05),
+                                causal=True, highpass_hz=f.get("highpass_hz", 20.0),
+                                n_harmonics=f.get("n_harmonics", 8), lowpass_hz=f.get("lowpass_hz"))
     L = logInputs(env, f.get("ratios", False), f.get("running_level_tau_s", 30.0), f.get("level_input", False))
     bursts = clenchBursts(aligned, dropChannels)
     yc = clenchLabels(env, bursts)
@@ -353,9 +398,12 @@ def main() -> None:
     p.add_argument("--cnn-epochs", type=int, default=200)
     p.add_argument("--crop", type=int, default=128)
     p.add_argument("--clench-weight", type=float, default=1.0, help="weight of the clench loss vs velocity")
-    p.add_argument("--threshold", type=float, default=0.8,
-                   help="click threshold for the headline numbers and the plot (0.8: best CNN trade-off on "
-                        "subject2 2026-11-09, chosen from held-out results, so confirm on another session)")
+    p.add_argument("--threshold", type=float,
+                   help="fixed click threshold for the headline numbers. Default: chosen without the scored "
+                        "block (nestedThresholdScores); the saved model gets the best threshold over all "
+                        "held-out predictions")
+    p.add_argument("--features", choices=["live", "offline"], default="live",
+                   help="live: built by the live decoder's code (default); offline: features.compute_envelopes")
     p.add_argument("--hold-ms", type=float, default=100,
                    help="the probability must stay above the threshold this long before a click fires "
                         "(0 = fire on the first window above); filters out brief spikes")
@@ -376,7 +424,7 @@ def main() -> None:
     device = pickDevice()
     torch.manual_seed(SEED)
     np.random.seed(SEED)
-    feat = {"ratios": args.level_ratios, "level_input": args.level_ratios}
+    feat = {"ratios": args.level_ratios, "level_input": args.level_ratios, "source": args.features}
     sharedNorm = not args.level_ratios
     data = clenchSequences(args.aligned, args.drop_channels, args.lag_ms, feat)
     env, L, bursts, yc, Yv, mv, seg, blocks, seqs = (data[k] for k in (
@@ -415,24 +463,29 @@ def main() -> None:
 
     # ---- report
     lab = yc != IGNORE
-    thrs = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+    thrs = THRESHOLDS
     holds = [0, 50, 100, 150, 200, 300]
     toN = lambda ms: int(round(ms / 1000 / env.step_s))
     holdN = toN(args.hold_ms)
+    # Threshold for the plot, the hold sweep and the saved model: fixed, or the best over all held-out predictions
+    thr = args.threshold if args.threshold is not None else bestThreshold(env, seg, blocks, prob["CNN"], bursts, holdN)
     report = {"session": args.aligned, "channels": env.channels, "n_bursts": len(bursts),
               "burst_onset_after_cue_ms": float(np.median([on - c for c, on, _ in bursts]) * 1000),
               "burst_length_ms": float(np.median([off - on for _, on, off in bursts]) * 1000),
-              "threshold": args.threshold, "hold_ms": args.hold_ms, "detectors": {}, "velocity": {}}
+              "threshold": args.threshold if args.threshold is not None else "nested",
+              "deploy_threshold": thr, "hold_ms": args.hold_ms, "features": args.features, "detectors": {},
+              "velocity": {}}
     print(f"\ndevice {device}; {len(bursts)} clench bursts, onset {report['burst_onset_after_cue_ms']:.0f} ms after "
           f"the cue, length {report['burst_length_ms']:.0f} ms (medians)")
-    print(f"\nclick detection, threshold {args.threshold}, hold {args.hold_ms} ms "
+    print(f"\nclick detection, threshold {args.threshold or 'chosen without the scored block'}, hold {args.hold_ms} ms "
           f"(all {nBlocks} blocks held out in turn):")
     print(f"  {'model':9s} {'AUC':>6s} {'hits':>7s} {'latency':>8s} {'p90':>6s} {'false':>6s} {'false/min':>9s}")
     for n in names:
         auc = float(roc_auc_score(yc[lab], prob[n][lab]))
-        h = pooledScores(env, seg, blocks, prob[n], bursts, args.threshold, holdN)
+        h = (pooledScores(env, seg, blocks, prob[n], bursts, args.threshold, holdN) if args.threshold is not None
+             else nestedThresholdScores(env, seg, blocks, prob[n], bursts, holdN))
         byThr = {t: pooledScores(env, seg, blocks, prob[n], bursts, t, holdN) for t in thrs}
-        byHold = {ms: pooledScores(env, seg, blocks, prob[n], bursts, args.threshold, toN(ms)) for ms in holds}
+        byHold = {ms: pooledScores(env, seg, blocks, prob[n], bursts, thr, toN(ms)) for ms in holds}
         report["detectors"][n] = {"auc": auc, "headline": h, "by_threshold": byThr, "by_hold_ms": byHold}
         print(f"  {n:9s} {auc:6.3f} {h['hits']:3d}/{h['bursts']:<3d} {h['latency_ms_median'] or float('nan'):6.0f}ms "
               f"{h['latency_ms_p90'] or float('nan'):4.0f}ms {h['false']:6d} {h['false_per_min']:9.2f}")
@@ -444,7 +497,7 @@ def main() -> None:
     for n in names:
         ev = report["detectors"][n]["by_threshold"]
         print(f"  {n:9s}" + "".join(f"{ev[t]['hits']:>6d} / {ev[t]['false_per_min']:5.2f}" for t in thrs))
-    print(f"\n  hold sweep at threshold {args.threshold} (hits / false per min / median latency ms):")
+    print(f"\n  hold sweep at threshold {thr} (hits / false per min / median latency ms):")
     print("  " + " " * 9 + "".join(f"{str(ms) + ' ms':>20}" for ms in holds))
     for n in names:
         ev = report["detectors"][n]["by_hold_ms"]
@@ -471,7 +524,7 @@ def main() -> None:
              target=env.target, phase=env.phase, block=seg, clench_label=yc, bursts=np.array(bursts),
              y_vel=Yv, **{f"prob_{n}": v for n, v in prob.items()},
              **{f"vel_{n.replace('+', '_')}": v for n, v in vel.items()})
-    plotTraces(outDir, env, L, seg, prob, bursts, args.threshold, holdN)
+    plotTraces(outDir, env, L, seg, prob, bursts, thr, holdN)
     print(f"\n  wrote {outDir}")
 
     if args.save_model:
@@ -487,10 +540,10 @@ def main() -> None:
             "features": {"drop_channels": args.drop_channels, "channels": env.channels, "win_s": env.win_s,
                          "step_s": env.step_s, "causal": True, "running_level_tau_s": 30.0, "log": True,
                          "highpass_hz": 20.0, "lowpass_hz": None, "notch_hz": 60.0, "n_harmonics": 8,
-                         "ratios": args.level_ratios, "level_input": args.level_ratios,
+                         "ratios": args.level_ratios, "level_input": args.level_ratios, "source": args.features,
                          "shared_norm": sharedNorm, "start_scale": env.scale, "fs": env.fs},
             "labels": {"kind": "planned cursor velocity (vx, vy) and clench (EMG burst)", "lag_ms": args.lag_ms},
-            "clench": {"threshold": args.threshold, "hold_ms": args.hold_ms, "rearm_windows": REARM_WINDOWS},
+            "clench": {"threshold": thr, "hold_ms": args.hold_ms, "rearm_windows": REARM_WINDOWS},
             "training": {"session": f"{meta['subject']}_{meta['stamp']}", "blocks": [b + 1 for b in blocks],
                          "extra_sessions": [Path(x).name for x in args.extra],
                          "epochs": args.cnn_epochs, "crop": args.crop, "seed": SEED, "git_commit": commit,

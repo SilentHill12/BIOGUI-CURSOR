@@ -45,7 +45,8 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 from analysis.causal_check import running_level, velocity  # noqa: E402
 from analysis.common import r2, ridge  # noqa: E402
-from analysis.features import KIND_TRIAL, compute_envelopes  # noqa: E402
+from analysis.features import KIND_TRIAL, compute_envelopes  # noqa: E402,F401
+from analysis.protocol import DEFAULT_LAGS_MS, choose_lag, lag_labels, load_envelopes  # noqa: E402
 from analysis.velocity_models import HISTORY, scores, stack_history  # noqa: E402
 
 SEED = 0
@@ -153,7 +154,14 @@ def logInputs(env, ratios=False, tau_s=30.0, level=False):
     channels. With level too, that mean is appended as one more column, (nWin, C + 1).
     The live features (live_features.py, "ratios", "level_input") compute the same.
     """
-    L = np.log(env.rms / running_level(env, tau_s)[:, None])
+    x = getattr(env, "x", None)
+    if x is not None:  # live_envelopes: the live code's own inputs
+        s = env.spec
+        if (s["ratios"], s["level_input"], s["level_tau_s"]) != (ratios, ratios and level, tau_s):
+            raise ValueError(f"these live envelopes were built with ratios={s['ratios']}, level_input="
+                             f"{s['level_input']}, tau {s['level_tau_s']} s; asked for ratios={ratios}, level={level}")
+        return x
+    L = np.log(np.maximum(env.rms / running_level(env, tau_s)[:, None], 1e-9))  # clamp as live does
     if not ratios:
         return L
     m = L.mean(1, keepdims=True)
@@ -303,13 +311,19 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("aligned")
     p.add_argument("--drop-channels", type=int, nargs="*", default=[])
-    p.add_argument("--lag-ms", type=int, default=250, help="label lag: velocity of the cursor plan at t - lag")
+    p.add_argument("--lag-ms", type=int,
+                   help="fixed label lag (velocity of the cursor plan at t - lag); default: chosen inside the "
+                        "training blocks of each fold from --lags-ms (analysis/protocol.py)")
+    p.add_argument("--lags-ms", type=int, nargs="*", default=DEFAULT_LAGS_MS)
+    p.add_argument("--features", choices=["live", "offline"], default="live",
+                   help="live: built by the live decoder's code (default); offline: features.compute_envelopes")
+    p.add_argument("--level", action="store_true", help="with --ratios: append the overall log level as an input")
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--cnn-epochs", type=int, default=200)
     p.add_argument("--crop", type=int, default=128,
                    help="CNN training crop length in windows (50 ms each); 0 = whole block sequences")
     p.add_argument("--test-block", type=int, help="hold out only this block (1-based) instead of all")
-    p.add_argument("--include-block1", action="store_true")
+    p.add_argument("--exclude-block1", action="store_true", help="leave block 1 out (default: all blocks)")
     p.add_argument("--out", help="output folder (default Data/analysis/<subject>_<stamp>_velocity)")
     p.add_argument("--save-model", metavar="PATH",
                    help="after scoring, train the CNN on all blocks used and save a checkpoint (.pt) here")
@@ -327,36 +341,47 @@ def main() -> None:
     device = pickDevice()
     torch.manual_seed(SEED)
     np.random.seed(SEED)
-    env = compute_envelopes(args.aligned, args.drop_channels, win_s=0.2, causal=True, highpass_hz=args.highpass,
-                            n_harmonics=args.harmonics, lowpass_hz=args.lowpass)
-    L = logInputs(env, args.ratios)
-    X = stack_history(L, HISTORY)  # current + 3 previous windows
-    m = (env.kind == KIND_TRIAL) & (args.include_block1 | (env.block != 0)) & ~env.dropped
-    Yfull = velocity(env, args.lag_ms / 1000)[:, :2]  # planned (vx, vy)
-    seqs = blockSequences(env, L, Yfull, m)  # CNN input: (C, T) per block, no stacked history
-    X, blocks, Y = X[m], env.block[m], Yfull[m]
+    env = load_envelopes(args.aligned, args.drop_channels, args.features, args.ratios, args.level, args.highpass,
+                         args.lowpass, args.harmonics)
+    L = logInputs(env, args.ratios, level=args.level)
+    Xall = stack_history(L, HISTORY)  # current + 3 previous windows
+    m = (env.kind == KIND_TRIAL) & ~(args.exclude_block1 & (env.block == 0)) & ~env.dropped
+    lags = [args.lag_ms] if args.lag_ms is not None else args.lags_ms
+    Ylag = lag_labels(env, lags)  # planned (vx, vy) at each lag
+    X, blocks = Xall[m], env.block[m]
 
     folds = [args.test_block - 1] if args.test_block else list(np.unique(blocks))
-    pred = {name: np.full(Y.shape, np.nan) for name in ("ridge", "MLP", "CNN")}
+    Y = np.full((m.sum(), 2), np.nan)  # labels at each fold's chosen lag
+    pred = {name: np.full(Y.shape, np.nan) for name in ("ridge (log)", "MLP", "CNN")}
     losses = {"MLP": [], "CNN": []}  # per fold: (epochs, 2) training and held-out loss
+    chosen = []
     for b in folds:
         tr, te = blocks != b, blocks == b
-        pred["ridge"][te] = ridge(X[tr], Y[tr], blocks[tr]).predict(X[te])
-        pred["MLP"][te], loss, _ = fitMlp(X[tr], Y[tr], X[te], Y[te], args.epochs, device, args.shared_norm)
+        lag = choose_lag(X, {k: v[m] for k, v in Ylag.items()}, blocks, tr)[0] if len(lags) > 1 else lags[0]
+        chosen.append(lag)
+        Yf = Ylag[lag][m]
+        Y[te] = Yf[te]
+        seqs = blockSequences(env, L, Ylag[lag], m)  # CNN input: (C, T) per block, no stacked history
+        pred["ridge (log)"][te] = ridge(X[tr], Yf[tr], blocks[tr]).predict(X[te])
+        pred["MLP"][te], loss, _ = fitMlp(X[tr], Yf[tr], X[te], Yf[te], args.epochs, device, args.shared_norm)
         losses["MLP"].append(loss)
         cnnPred, loss, _ = fitCnn([s for b2, s in seqs.items() if b2 != b], [seqs[b]], args.cnn_epochs, args.crop, device,
                                   args.shared_norm)
         pred["CNN"][te] = cnnPred[0]
         losses["CNN"].append(loss)
-        print(f"  fold block {b + 1} done", flush=True)
+        print(f"  fold block {b + 1} done (lag {lag} ms)", flush=True)
 
-    te = ~np.isnan(pred["ridge"][:, 0])
+    # The saved models: lag chosen on all the blocks used
+    finalLag = choose_lag(X, {k: v[m] for k, v in Ylag.items()}, blocks, np.ones(len(X), bool))[0] \
+        if len(lags) > 1 else lags[0]
+    seqs = blockSequences(env, L, Ylag[finalLag], m)
+    te = ~np.isnan(pred["ridge (log)"][:, 0])
     trials = env.trial[m][te]
-    print(f"\ndevice {device}, lag {args.lag_ms} ms, held-out blocks {[int(b) + 1 for b in folds]}, "
+    print(f"\ndevice {device}, {args.features} features, lags chosen {chosen} ms, held-out blocks {[int(b) + 1 for b in folds]}, "
           f"channels {env.channels}")
     print(f"  {'model':8s} {'vx':>6s} {'vy':>6s} {'speed':>6s} {'dir cos':>8s} {'dir<45°':>8s} | smoothed 3: "
           f"{'vx':>6s} {'vy':>6s} {'speed':>6s} {'dir<45°':>8s}")
-    report = {"lag_ms": args.lag_ms, "held_out_blocks": [int(b) + 1 for b in folds], "channels": env.channels,
+    report = {"features": args.features, "lags_chosen_ms": chosen, "final_lag_ms": finalLag, "held_out_blocks": [int(b) + 1 for b in folds], "channels": env.channels,
               "shared_norm": args.shared_norm, "models": {}}
     for name, P in pred.items():
         s1, s3 = scores(Y[te], P[te], trials), scores(Y[te], P[te], trials, 3)
@@ -394,9 +419,9 @@ def main() -> None:
             "features": {"drop_channels": args.drop_channels, "channels": env.channels, "win_s": env.win_s,
                          "step_s": env.step_s, "causal": True, "running_level_tau_s": 30.0, "log": True,
                          "highpass_hz": args.highpass, "lowpass_hz": args.lowpass, "notch_hz": 60.0,
-                         "n_harmonics": args.harmonics, "ratios": args.ratios,
-                         "start_scale": env.scale, "fs": env.fs},
-            "labels": {"kind": "planned cursor velocity (vx, vy)", "lag_ms": args.lag_ms},
+                         "n_harmonics": args.harmonics, "ratios": args.ratios, "level_input": args.ratios and args.level,
+                         "source": args.features, "start_scale": env.scale, "fs": env.fs},
+            "labels": {"kind": "planned cursor velocity (vx, vy)", "lag_ms": finalLag},
             "training": {"session": f"{meta['subject']}_{meta['stamp']}", "blocks": [int(b) + 1 for b in seqs],
                          "epochs": args.cnn_epochs, "crop": args.crop, "seed": SEED, "git_commit": commit,
                          "cv_scores": report["models"]["CNN"]},
@@ -404,7 +429,8 @@ def main() -> None:
         print(f"  saved CNN checkpoint (trained on blocks {[int(b) + 1 for b in seqs]}) to {args.save_model}")
 
     if args.save_mlp:
-        _, _, (model, stats) = fitMlp(X, Y, X[:0], Y[:0], args.epochs, device, args.shared_norm)
+        Yfin = Ylag[finalLag][m]
+        _, _, (model, stats) = fitMlp(X, Yfin, X[:0], Yfin[:0], args.epochs, device, args.shared_norm)
         commit = os.popen(f"git -C {REPO} rev-parse --short HEAD").read().strip()
         os.makedirs(os.path.dirname(os.path.abspath(args.save_mlp)), exist_ok=True)
         torch.save({
@@ -414,9 +440,9 @@ def main() -> None:
             "features": {"drop_channels": args.drop_channels, "channels": env.channels, "win_s": env.win_s,
                          "step_s": env.step_s, "causal": True, "running_level_tau_s": 30.0, "log": True,
                          "highpass_hz": args.highpass, "lowpass_hz": args.lowpass, "notch_hz": 60.0,
-                         "n_harmonics": args.harmonics, "ratios": args.ratios,
-                         "history": HISTORY, "start_scale": env.scale, "fs": env.fs},
-            "labels": {"kind": "planned cursor velocity (vx, vy)", "lag_ms": args.lag_ms},
+                         "n_harmonics": args.harmonics, "ratios": args.ratios, "level_input": args.ratios and args.level,
+                         "history": HISTORY, "source": args.features, "start_scale": env.scale, "fs": env.fs},
+            "labels": {"kind": "planned cursor velocity (vx, vy)", "lag_ms": finalLag},
             "training": {"session": f"{meta['subject']}_{meta['stamp']}", "blocks": [int(b) + 1 for b in np.unique(blocks)],
                          "epochs": args.epochs, "seed": SEED, "git_commit": commit,
                          "cv_scores": report["models"]["MLP"]},

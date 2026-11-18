@@ -45,7 +45,8 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tools"))
 from analysis.causal_check import velocity  # noqa: E402
 from analysis.decoder_quickstart import CNN, FINETUNE_LR, SEED, blockSequences, finetuneCnn, logInputs, pickDevice  # noqa: E402
-from analysis.features import KIND_TRIAL, compute_envelopes  # noqa: E402
+from analysis.features import KIND_TRIAL, compute_envelopes  # noqa: E402,F401
+from analysis.live_envelopes import checkpoint_envelopes  # noqa: E402
 from biogui.modules.center_out.schedule import IDLE_TARGET, targetPosition  # noqa: E402
 
 EPOCHS_PER_6_BLOCKS = 50  # fine-tuning epochs at 6 blocks; scaled 6/n so the steps stay about constant
@@ -206,9 +207,7 @@ def finetuneClench(args, ck, folder, aligned, nTargets, device):
 def finetuneVelocity(args, ck, folder, aligned, nTargets, device):
     """The original path: a velocity CNN (decoder_quickstart.py --save-model). Returns what main() saves."""
     f = ck["features"]
-    env = compute_envelopes(aligned, f["drop_channels"], win_s=f["win_s"], step_s=f["step_s"], causal=True,
-                            highpass_hz=f.get("highpass_hz", 20.0), n_harmonics=f.get("n_harmonics", 8),
-                            lowpass_hz=f.get("lowpass_hz"))
+    env = checkpoint_envelopes(aligned, f)
     if env.channels != f["channels"]:
         sys.exit(f"channels {env.channels} differ from the model's {f['channels']}")
     L = logInputs(env, f.get("ratios", False), f["running_level_tau_s"], f.get("level_input", False))
