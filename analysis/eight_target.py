@@ -35,6 +35,12 @@ the goal (reach and move back), next to the decoder that actually ran (logged ou
 A model that learned the scripted timing of the open-loop sessions should lose here.
 
 Writes Data/eight_target/{cache,preds,report}.
+
+SEARCH_SUBJECT=subject2 runs the same search for subject2 (4 targets only), in
+Data/subject2_search/. The role names stay: "ol8" is the target open-loop session
+(subject2/2026-11-09_18-29-27, 65 trials incl. 13 idle, 8 blocks) and "cl8" the held-out
+closed-loop session (subject2_closed_loop/2026-11-17_09-57-57, the latest). Extras: the
+three 16-trial calibrations (cal_a/b/c) and the two 2026-11-11 closed-loop runs (cl_a/b).
 """
 
 from __future__ import annotations
@@ -54,7 +60,8 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tools"))
-OUT = REPO / "Data" / "eight_target"
+SUBJECT = os.environ.get("SEARCH_SUBJECT", "subject0")
+OUT = REPO / "Data" / ("eight_target" if SUBJECT == "subject0" else f"{SUBJECT}_search")
 PREDS = Path(os.environ.get("EIGHT_TARGET_PREDS", OUT / "preds"))
 DROP = [2, 6, 7]
 LAGS = list(range(150, 901, 50))
@@ -65,6 +72,12 @@ OPEN = {"ol8": "subject0_2026-11-17_16-07-15", "ol4a": "subject0_2026-11-08_16-1
         "ol4b": "subject0_2026-11-08_16-35-47", "cal4": "subject0_2026-11-17_15-08-37"}
 CLOSED = {"cl4": "sessions/subject0_closed_loop/2026-11-17_15-44-42",
           "cl8": "sessions/subject0_closed_loop/2026-11-17_16-31-37"}
+if SUBJECT == "subject2":
+    OPEN = {"ol8": "subject2_2026-11-09_18-29-27", "cal_a": "subject2_2026-11-11_16-10-49",
+            "cal_b": "subject2_2026-11-11_16-16-35", "cal_c": "subject2_2026-11-17_09-53-46"}
+    CLOSED = {"cl_a": "sessions/subject2_closed_loop/2026-11-11_16-22-09",
+              "cl_b": "sessions/subject2_closed_loop/2026-11-11_16-25-57",
+              "cl8": "sessions/subject2_closed_loop/2026-11-17_09-57-57"}
 # Featurizations (overrides of the deployed one: 0.2 s RMS windows every 0.05 s, 20 Hz high-pass, running level
 # 30 s, channel ratios + level input). Labels, lags and windows stay those of the deployed featurization.
 FEATS = {
@@ -99,6 +112,17 @@ for arch, dil in (("d8", D8), ("d32", D32)):
     for feat in FEATS:
         if feat != "base":
             CONFIGS[f"{arch}_ol+cal+cl4_f-{feat}"] = (FEAT_TSET, {"dilations": dil}, {"feat": feat})
+if SUBJECT == "subject2":
+    CAL, CL = ["cal_a", "cal_b", "cal_c"], ["cl_a", "cl_b"]
+    FEAT_TSET = CAL + CL
+    CONFIGS = {}
+    for arch, dil in (("d8", D8), ("d16", D16), ("d32", D32)):
+        for tset, extra in (("ol8only", []), ("ol+cal", CAL), ("ol+cal+cl", CAL + CL)):
+            CONFIGS[f"{arch}_{tset}"] = (extra, {"dilations": dil}, {})
+    for tset, extra in (("ol+cal", CAL), ("ol+cal+cl", CAL + CL)):
+        CONFIGS[f"d32_{tset}_h64"] = (extra, {"dilations": D32, "nHidden": 64}, {})
+        CONFIGS[f"d32_{tset}_f-td_ll"] = (extra, {"dilations": D32}, {"feat": "td_ll"})
+    CONFIGS["d8_ol+cal+cl_f-td_ll"] = (CAL + CL, {"dilations": D8}, {"feat": "td_ll"})
 
 
 # ================================================================ prep
@@ -137,7 +161,7 @@ def prep_open(key: str) -> str:
             foldLags.append(choose_lag(Xh, {k: v[mv] for k, v in Ys.items()}, seg[mv], seg[mv] != b)[0])
     d = np.load(aligned)
     idx = np.clip(np.searchsorted(d["t_task"], env.t_task), 0, len(d["t_task"]) - 1)
-    session = json.load(open(glob.glob(str(REPO / "sessions" / "subject0" / name.split("_", 1)[1] / "*_cursor_session_*.json"))[0]))
+    session = json.load(open(glob.glob(str(REPO / "sessions" / SUBJECT / name.split("_", 1)[1] / "*_cursor_session_*.json"))[0]))
     np.savez_compressed(
         OUT / "cache" / f"{key}.npz", X=X.astype(np.float32), Y=np.stack(list(Ys.values())).astype(np.float32),
         lag_grid=np.array(LAGS), lag=lag, fold_lags=np.array(foldLags), mv=mv, yc=yc, seg=seg, t=env.t_task,
@@ -380,14 +404,14 @@ def score_ol8(c, P, Y, lags):
     diag = np.isin(c["target"], DIAG)
     s["in22"] = float(np.mean(ang[moving] < 22.5))
     s["in45"] = float(np.mean(ang[moving] < 45))
-    s["diag_in22"] = float(np.mean(ang[moving & diag] < 22.5))
+    s["diag_in22"] = float(np.mean(ang[moving & diag] < 22.5)) if len(c["target_positions"]) == 8 else float("nan")
     s["card_in22"] = float(np.mean(ang[moving & ~diag] < 22.5))
     # reach trials: mean decoded velocity over the move-out phase shifted by the lag -> nearest target
     tp = c["target_positions"]
     ok = []
     for tr in np.unique(c["trial"][c["trial"] > 0]):
         w = np.nonzero((c["trial"] == tr) & (c["phase"] == 3))[0]
-        if not len(w):
+        if not len(w) or not 1 <= int(c["target"][w[0]]) <= len(tp):  # idle trials have no target
             continue
         lag = lags[c["seg"][w[0]]] / 1000
         ww = (c["t"] >= c["t"][w[0]] + lag) & (c["t"] <= c["t"][w[-1]] + lag)
@@ -449,11 +473,13 @@ def report(args) -> None:
     clcols = [("cl_in22", "cl8 ±22.5°"), ("cl_in45", "cl8 ±45°"), ("cl_trials_ok", "cl8 trials ok")]
 
     def fmt(v, p):
+        if v != v:
+            return "—"
         return f"{100 * v:.0f}%" if p == 0 else f"{v:.{p}f}"
 
-    md = ["# subject0 8-target decoder search", "", "Held-out blocks of 2026-11-17_16-07-15 (mean over 5 seeds; "
-          "`ens` = the 5 seeds' predictions averaged). cl8 = self-paced closed-loop session 2026-11-17_16-31-37, "
-          "decoded by a model trained on all of 16-07 + extras.", "",
+    md = [f"# {SUBJECT} decoder search", "", f"Held-out blocks of {OPEN['ol8']} (mean over 5 seeds; "
+          "`ens` = the 5 seeds' predictions averaged). cl8 = held-out self-paced closed-loop session "
+          f"{CLOSED['cl8']}, decoded by a model trained on all of the target session + extras.", "",
           "| config | " + " | ".join(h for _, h, _ in cols) + " | ens R² | ens ±22.5° | ens trials | " +
           " | ".join(h for _, h in clcols) + " |", "|---" * (len(cols) + 4 + len(clcols)) + "|"]
     for cfg, r in rows.items():
