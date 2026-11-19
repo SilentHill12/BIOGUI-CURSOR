@@ -1,0 +1,17 @@
+{
+  "task": "center_out_8",
+  "nTrials": 24,
+  "nTargets": 8,
+  "radius": 0.7,
+  "targetSize": 0.12,
+  "cursorSize": 0.06,
+  "phases_ms": {"holdCenter": 1000, "cue": 500, "moveOut": 2000, "holdTarget": 500, "clench": 1500, "moveBack": 2000, "holdEnd": 500},
+  "rest_ms": 2000,
+  "start_ms": 15000,
+  "seed": null,
+  "source": "decoded",
+  "instruction": "Rest your tongue until the trials start. Then move the blue dot to the target (up to 30 s), clench on CLENCH, and bring it back to the center (up to 30 s).",
+  "decoder": {"path": "models/clench_subject2_2026-11-09_18-29-27.pt", "gain": 1.0, "deadZone": 0.1, "smoothing": 1},
+  "holdTolerance": 0.12,
+  "reachTimeout_ms": 30000
+}
