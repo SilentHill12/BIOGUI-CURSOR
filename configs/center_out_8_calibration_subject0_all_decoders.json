@@ -12,7 +12,7 @@
   "seed": null,
   "source": "scripted",
   "instruction": "Calibration. Follow the blue dot with your tongue tip. On CLENCH, clench your jaw until the word goes away.",
-  "finetune": {"subject": "subject0", "from": "models/clench_subject0_2026-11-17_8targets_level_ratios.pt", "closedLoopConfig": "configs/center_out_8_closed_loop_clench_subject0.json",
+  "finetune": {"subject": "subject0", "from": "models/clench_subject0_2026-11-17_8targets_d32_rms_ll.pt", "closedLoopConfig": "configs/center_out_8_closed_loop_clench_subject0_rms_ll.json",
                "decoders": [{"kind": "latent_kalman", "closedLoopConfig": "configs/center_out_8_closed_loop_latent_kalman_subject0.json"},
                             {"kind": "linear", "from": "decoders/linear_subject0.json", "closedLoopConfig": "configs/center_out_8_closed_loop_linear_subject0.json"},
                             {"kind": "kalman", "from": "decoders/kalman_subject0.json", "closedLoopConfig": "configs/center_out_8_closed_loop_kalman_subject0.json"}]}

@@ -267,18 +267,22 @@ decoder is the simplest way to switch. It can be a JSON decoder or a CNN checkpo
 `analysis/decoder_quickstart.py --save-model`; PyTorch is only needed for a CNN. Example:
 `configs/center_out_closed_loop_replay_cnn_subject0.json`.
 
-**Linear and Kalman filter decoders:** `tools/train_linear_decoders.py` trains both on kept open-loop sessions (live
-features, per-session label lag), prints leave-one-block-out and leave-one-session-out scores, and writes
+**Linear and Kalman filter decoders:** `tools/train_linear_decoders.py` trains both on kept sessions (live features):
+open-loop sessions with the planned velocity at a per-session label lag, closed-loop runs with ReFIT-style labels (the
+decoder speed pointed from the cursor to the goal while outside it, zero in holds, cue, clench and rest;
+`analysis/kalman.refit_session`). It prints leave-one-block-out and leave-one-session-out scores, and writes
 `decoders/linear_<name>.json` (ridge, `"kind": "linear"`) and `decoders/kalman_<name>.json` (`"kind": "kalman"`,
 `KalmanDecoder` in `decoder.py`, fitted by `analysis/kalman.py`). Neither needs PyTorch, and neither detects clenches,
 so the clench phase runs but no clicks are made. For subject0:
 
 ```bash
-python tools/train_linear_decoders.py sessions/subject0/2026-11-08_16-16-10 sessions/subject0/2026-11-08_16-35-47 sessions/subject0/2026-11-17_15-08-37 sessions/subject0/2026-11-17_16-07-15 sessions/subject0/2026-11-18_18-22-47 sessions/subject0/2026-11-18_18-56-20 --name subject0
+python tools/train_linear_decoders.py sessions/subject0/2026-11-08_16-16-10 sessions/subject0/2026-11-08_16-35-47 sessions/subject0/2026-11-17_15-08-37 sessions/subject0/2026-11-17_16-07-15 sessions/subject0/2026-11-18_18-22-47 sessions/subject0/2026-11-18_18-56-20 sessions/subject0_closed_loop/2026-11-17_15-44-42 sessions/subject0_closed_loop/2026-11-17_16-31-37 sessions/subject0_closed_loop/2026-11-18_18-27-33 sessions/subject0_closed_loop/2026-11-18_19-03-36 sessions/subject0_closed_loop/2026-11-18_19-16-11 --name subject0
 ```
 
 then load `configs/center_out_8_closed_loop_linear_subject0.json` or `..._kalman_subject0.json` (same task as the
-8-target CNN config). For a new day, record a calibration, keep it, and run the command again with it added.
+8-target CNN config; gain 1.3, and for the Kalman filter memory 0.1 s and process scale 0.3, all adjustable live). For
+a new day, record a calibration, keep it, and run the command again with it added (and, after a closed-loop run, with
+that run added: ReFIT).
 
 **Latent Kalman decoder:** a Kalman filter that observes a CNN's last hidden layer (32 values per window) instead of the
 EMG; the CNN is unchanged and still gives the clench clicks (`LatentKalmanDecoder` in `decoder.py`). After the usual
@@ -286,11 +290,13 @@ calibration and fine-tune, fit the filter on that calibration (a few seconds; it
 held-out blocks):
 
 ```bash
-python tools/train_latent_kalman.py models/<fine-tuned clench CNN>.pt sessions/subject0/<calibration stamp>
+python tools/train_latent_kalman.py models/<fine-tuned clench CNN>.pt sessions/subject0/<calibration stamp> [sessions/subject0_closed_loop/<run> ...]
 ```
 
-It writes `models/<same name>_lkf.pt`; point `decoder.path` at it (`configs/center_out_8_closed_loop_latent_kalman_subject0.json`
-expects the 2026-11-18 18:56 fine-tune). `analysis/latent_kalman.py` compares ways of training such featurizers.
+Closed-loop runs added after the calibration are relabelled ReFIT-style, as for the linear decoders; after a run with the
+same headset seating, refit with it added. It writes `models/<same name>_lkf.pt`; point `decoder.path` at it
+(`configs/center_out_8_closed_loop_latent_kalman_subject0.json` uses the d32 RMS+LL CNN fine-tuned on 2026-11-18 18:56,
+fitted on that calibration plus the 19:03 and 19:16 runs; gain 1.3, memory 0.1 s, process scale 0.3). `analysis/latent_kalman.py` compares ways of training such featurizers.
 
 **CPU and GPU:** on this PC, training uses the GPU automatically, given a CUDA build of PyTorch (`BioGuiGAP_cursor` has
 one: `pip install torch==2.15.0+cu132 --index-url https://download.pytorch.org/whl/cu132`). Live decoding runs on the

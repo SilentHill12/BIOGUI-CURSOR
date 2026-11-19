@@ -11,8 +11,11 @@ the script
 - builds the checkpoint's own live features (analysis/live_envelopes.checkpoint_envelopes) and
   runs the CNN over each session in one causal pass, keeping its last hidden layer h (32 values
   per 50 ms window) and its velocity output;
-- labels: planned cursor velocity at window time - lag, the lag chosen per session
-  (analysis/protocol.choose_lag), trial windows only;
+- labels: open-loop sessions: planned cursor velocity at window time - lag, the lag chosen per
+  session (analysis/protocol.choose_lag), trial windows only; closed-loop sessions: ReFIT-style
+  intended velocity (analysis/kalman.refit_session: the logged decoder speed pointed from the cursor
+  to the goal while outside it, 0 elsewhere), features rebuilt by the live code with the checkpoint's
+  settings on the windows the decoder logged;
 - fits the Kalman filter of analysis/kalman.py on h: rectified velocity state, C, d, Q by least
   squares, memory tau chosen from TAUS by leave-one-block-out over the given sessions;
 - prints the held-out scores of the Kalman filter next to the CNN's own output on the same windows;
@@ -35,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from analysis.common import r2  # noqa: E402
 from analysis.features import KIND_TRIAL  # noqa: E402
-from analysis.kalman import fit_kalman, latent_states  # noqa: E402
+from analysis.kalman import fit_kalman, is_closed_loop, latent_states, refit_session  # noqa: E402
 from analysis.live_envelopes import checkpoint_envelopes  # noqa: E402
 from analysis.protocol import DEFAULT_LAGS_MS, choose_lag, lag_labels  # noqa: E402
 from analysis.velocity_models import HISTORY, stack_history  # noqa: E402
@@ -44,7 +47,33 @@ from biogui.modules.center_out.decoder import CnnDecoder, _KalmanFilter  # noqa:
 TAUS = [0.1, 0.2, 0.4]
 
 
-def load_session(folder: Path, model, ckpt: dict) -> dict:
+def load_closed(folder: Path, model, ckpt: dict, checkpoint: str) -> dict:
+    """The checkpoint's live inputs on a closed-loop session's logged windows, its hidden layer, and ReFIT labels."""
+    import csv
+    from biogui.modules.center_out.decoder import loadDecoder
+    from check_trigger_alignment import readBio
+    from train_placeholder_decoder import packets
+
+    c = refit_session(folder)
+    rows = list(csv.DictReader(open(next(folder.glob("*_cursor_decoder_*.csv")), newline="")))
+    wall2ts = {float(r["t_wall"]): round(float(r["device_ts_us"])) for r in rows}
+    _, live, _ = loadDecoder(checkpoint)
+    first, got = float(rows[0]["device_ts_us"]), {}
+    for emg, ts, _ in packets(readBio(str(next(folder.glob("*.bio"))))):
+        if float(ts[-1, 0]) + 2507 >= first:  # calibrated just before the first logged output, as live
+            live.finishCalibration()
+        for w in live.process(emg, ts):
+            if w.x is not None:
+                got[round(w.device_ts_us)] = w.x
+    X = np.array([got[wall2ts[w]] for w in c["wall"]], dtype=np.float64)
+    h, v = latent_states(model, ckpt, X)
+    return dict(name=f"{folder.parent.name}_{folder.name}", h=h, cnn=v, Y=c["Yrefit"].astype(np.float64), lag="ReFIT",
+                use=c["mv"].astype(bool), block=c["seg"])
+
+
+def load_session(folder: Path, model, ckpt: dict, checkpoint: str) -> dict:
+    if is_closed_loop(folder):
+        return load_closed(folder, model, ckpt, checkpoint)
     subject, stamp = folder.parent.name, folder.name
     aligned = REPO / "Data" / "aligned" / f"{subject}_{stamp}_aligned.npz"
     if not aligned.exists():
@@ -95,7 +124,8 @@ def describe(Y, P):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("checkpoint")
-    ap.add_argument("sessions", nargs="+", help="kept open-loop session folders to fit the Kalman filter on")
+    ap.add_argument("sessions", nargs="+", help="kept session folders to fit the Kalman filter on: open-loop "
+                    "calibrations and/or closed-loop runs (ReFIT labels)")
     ap.add_argument("--out", help="default: <checkpoint>_lkf.pt")
     args = ap.parse_args()
 
@@ -104,10 +134,10 @@ def main() -> None:
     model = CnnDecoder(ckpt).model
     sessions = []
     for f in args.sessions:
-        s = load_session(Path(f).resolve(), model, ckpt)
+        s = load_session(Path(f).resolve(), model, ckpt, args.checkpoint)
         sessions.append(s)
-        print(f"{s['name']}: {s['use'].sum()} labelled windows, lag {s['lag']} ms, {s['block'].max() + 1} blocks",
-              flush=True)
+        labels = "ReFIT intended velocity" if s["lag"] == "ReFIT" else f"lag {s['lag']} ms"
+        print(f"{s['name']}: {s['use'].sum()} labelled windows, {labels}, {s['block'].max() + 1} blocks", flush=True)
 
     print("\nheld-out blocks (leave-one-block-out over the given sessions):")
     scores = {}

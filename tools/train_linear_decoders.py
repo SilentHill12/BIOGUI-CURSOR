@@ -21,8 +21,12 @@ global scale (median over channels, from the START screen) and by a 30 s running
   lin   those 13 linear envelopes (live: "log_inputs": false)
   log   the deployed CNN inputs: log channel ratios (each channel's log envelope minus their
         mean) plus that mean (14; live: log_inputs, ratios, level_input)
-Labels: planned cursor velocity at window time - lag, trial windows (holds, cue, clench and
-idle trials are 0); the lag is chosen per session (analysis/protocol.choose_lag, 150-900 ms).
+Labels: open-loop sessions: planned cursor velocity at window time - lag, trial windows (holds, cue,
+clench and idle trials are 0), the lag chosen per session (analysis/protocol.choose_lag, 150-900 ms).
+Closed-loop sessions (kept sessions run with a decoder) are relabelled ReFIT-style
+(analysis/kalman.refit_session): the logged decoder speed pointed from the cursor to the goal while the
+cursor is outside it, 0 elsewhere (holds, cue, clench, rest); their features are rebuilt by the live
+code on the windows the decoder logged.
 Models (current window only):
   ridge     velocity = coef @ x + intercept, ridge penalty chosen leave-one-block-out inside the
             training data (analysis/common.ridge); on lin and on log, the better one is written
@@ -52,7 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from analysis.common import r2, ridge  # noqa: E402
 from analysis.features import KIND_TRIAL  # noqa: E402
-from analysis.kalman import fit_kalman  # noqa: E402
+from analysis.kalman import fit_kalman, is_closed_loop, refit_session  # noqa: E402
 from analysis.live_envelopes import live_envelopes  # noqa: E402
 from analysis.protocol import DEFAULT_LAGS_MS, choose_lag, lag_labels  # noqa: E402
 from analysis.velocity_models import HISTORY, stack_history  # noqa: E402
@@ -65,8 +69,23 @@ FEATURE_SPEC = {"lin": {"log_inputs": False, "ratios": False, "level_input": Fal
                 "log": {"log_inputs": True, "ratios": True, "level_input": True}}
 
 
+def load_closed(folder: Path) -> dict:
+    """Live features and ReFIT labels of one kept closed-loop session."""
+    import json
+    c = refit_session(folder)
+    session = json.load(open(next(folder.glob("*_cursor_session_*.json")), encoding="utf-8"))
+    log = c["X"].astype(np.float64)
+    use = c["mv"].astype(bool)
+    hold = use & np.isin(c["phase"], [1, 4, 6, 7])
+    return dict(name=f"{folder.parent.name}_{folder.name}", lin=np.exp(log[:, :-1] + log[:, -1:]), log=log,
+                Y=c["Yrefit"].astype(np.float64), lag="ReFIT", use=use, block=c["seg"], trial=c["trial"], hold=hold,
+                fs=session["decoder"]["features"]["fs"], channels=session["decoder"]["channels"])
+
+
 def load_session(folder: Path, drop: list[int]) -> dict:
-    """Live features, chosen-lag labels and bookkeeping of one kept open-loop session."""
+    """Live features, labels and bookkeeping of one kept session (closed-loop sessions: ReFIT labels)."""
+    if is_closed_loop(folder):
+        return load_closed(folder)
     subject, stamp = folder.parent.name, folder.name
     aligned = REPO / "Data" / "aligned" / f"{subject}_{stamp}_aligned.npz"
     if not aligned.exists():
@@ -159,8 +178,8 @@ def main() -> None:
     for f in args.sessions:
         s = load_session(Path(f).resolve(), args.drop_channels)
         sessions.append(s)
-        print(f"{s['name']}: {s['use'].sum()} labelled windows, lag {s['lag']} ms, blocks {s['block'].max() + 1}",
-              flush=True)
+        labels = "ReFIT intended velocity" if s["lag"] == "ReFIT" else f"lag {s['lag']} ms"
+        print(f"{s['name']}: {s['use'].sum()} labelled windows, {labels}, blocks {s['block'].max() + 1}", flush=True)
     if len({tuple(s["channels"]) for s in sessions}) != 1:
         sys.exit("sessions have different channels")
 

@@ -92,3 +92,42 @@ def latent_states(model, ckpt: dict, X: np.ndarray) -> tuple[np.ndarray, np.ndar
         out = model.out(h)[0, :2].numpy().T
     ysd, ymu = (np.asarray(ckpt[k], dtype=np.float64).ravel() for k in ("ysd", "ymu"))
     return h[0].numpy().T.astype(np.float64), out * ysd + ymu
+
+
+def is_closed_loop(folder) -> bool:
+    """A kept session recorded in closed loop (its config's source is "decoded")."""
+    import glob
+    import json
+    from pathlib import Path
+
+    path = glob.glob(str(Path(folder) / "*_cursor_session_*.json"))
+    return bool(path) and json.load(open(path[0], encoding="utf-8"))["config"]["source"] == "decoded"
+
+
+def refit_session(folder, cache_dir=None) -> dict:
+    """
+    A kept closed-loop session with ReFIT-style intended-velocity labels, built by the team's
+    analysis/eight_target.prep_closed (cached): for each window the decoder logged, the live inputs
+    "X" (log channel ratios + level; exp(ratio + level) gives the linear envelopes), "Yrefit" (the
+    logged decoder speed pointed from the cursor to the goal while the cursor is outside it, the
+    target on the way out and the centre on the way back; 0 in holds, cue, clench and rest), "mv"
+    (windows after START), "seg" (blocks of 8 trials), "trial", "phase", "wall" (t_wall of the logged
+    decoder row) and more.
+    """
+    from pathlib import Path
+
+    import analysis.eight_target as et
+
+    folder = Path(folder).resolve()
+    cache_dir = Path(cache_dir) if cache_dir else Path(__file__).resolve().parents[1] / "Data" / "refit"
+    key = f"{folder.parent.name}_{folder.name}"
+    path = cache_dir / "cache" / f"{key}.npz"
+    if not path.exists():
+        (cache_dir / "cache").mkdir(parents=True, exist_ok=True)
+        saved = et.OUT, et.CLOSED
+        et.OUT, et.CLOSED = cache_dir, {key: str(folder)}
+        try:
+            et.prep_closed(key)
+        finally:
+            et.OUT, et.CLOSED = saved
+    return dict(np.load(path))
