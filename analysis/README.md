@@ -23,6 +23,13 @@ Run every command from the repository's top folder.
 | `plot_trajectories.py` | integrates decoded velocity into center-out trajectories (needs `velocity_models.py` predictions) |
 | `learning_curve.py` | held-out R² vs number of training blocks |
 | `relabel.py` | burst-timed labels (`velocity_models.py --relabel`); did not improve results on the first session |
+| `decoder_quickstart.py` | template for new decoders: ridge, PyTorch MLP and causal CNN, leave-one-block-out scores, predictions and loss curves; `--save-model` writes a CNN checkpoint |
+| `decode_with_checkpoint.py` | decodes an aligned session with a saved CNN checkpoint and scores it (`loadCnn()` in `decoder_quickstart.py` loads one) |
+| `clench_detect.py` | jaw-clench "click" detection on `center_out_4` sessions with the clench phase: simple / logistic / CNN with a clench output (jointly with velocity), click hits, latency and false clicks per minute, threshold and hold sweeps; `--save-model` writes a live clench decoder (see docs/CENTER_OUT.md) |
+| `live_envelopes.py` | training features built by the live decoder's own code (`live_features.LiveFeatures`, packet by packet over the `.bio`), so a model trains on exactly what it gets live; the default for `decoder_quickstart.py`, `clench_detect.py` and `finetune_session.py` (`--features offline` for the old `compute_envelopes` path) |
+| `protocol.py` | shared evaluation protocol: feature loading, label lag chosen inside the training blocks only (`choose_lag`) |
+| `benchmark.py` | fair comparison of ridge, MLP, the deployed causal CNN, CNN variants, GRU and a non-causal upper bound on every open-loop session (same features, folds, lag, normalization; 5 seeds), plus an offline closed-loop replay through `DecodedSource`; `prep` / `run --gpus …` / `report` |
+| `plot_losses.py` | training and held-out loss per epoch for the MLP and CNN (needs `decoder_quickstart.py` losses) |
 
 ```bash
 python analysis/velocity_models.py Data/aligned/subject0_2026-10-29_14-51-18_aligned.npz --drop-channels 2 6 7

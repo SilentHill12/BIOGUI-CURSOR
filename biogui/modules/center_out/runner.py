@@ -88,12 +88,21 @@ class TaskRunner:
         perf = self._clock()
         wall_ms = self._wallClock() * 1000
         t = perf - self._perf0
-        state = self._sm.stateAt(t)
+        if self._sm.closedLoop:
+            state = self._sm.update(t, self._source.position(t))
+            if state.recenter:
+                self._source.recenter()
+            self._source.setLive(state.cursorLive)
+        else:
+            state = self._sm.stateAt(t)
 
         if state.kind == "done":
             if not self._done:
                 self._done = True
                 self._setTrigger(START_TRIGGER)
+                if state.outcome and self._logger is not None:  # the last trial's outcome
+                    self._logger.logFrame(perf, wall_ms, state, self._source.position(t), self._source.name,
+                                          getattr(self._source, "decoded", None))
             return state, (0.0, 0.0)
 
         if state.segment.index != self._lastSegment:
@@ -104,7 +113,8 @@ class TaskRunner:
 
         cursor = self._source.position(t)
         if self._logger is not None:
-            self._logger.logFrame(perf, wall_ms, state, cursor, self._source.name)
+            self._logger.logFrame(perf, wall_ms, state, cursor, self._source.name,
+                                  getattr(self._source, "decoded", None))
         return state, cursor
 
     def stop(self, reason: str) -> None:

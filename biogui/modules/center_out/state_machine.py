@@ -3,10 +3,15 @@ Timeline of the center-out task: given the time since the task started, which
 segment (start screen, trial phase, rest) it is, and where the cursor is planned
 to be.
 
-Timeline: START screen, then for each trial its six phases, with a rest between
+Timeline: START screen, then for each trial its phases, with a rest between
 consecutive trials (none after the last one). Segments are half-open intervals
 [start, end): at exactly a boundary, the new segment has begun. Boundaries are
 kept in integer milliseconds so they are exact.
+
+The clench phase, if the config has one, runs between the target hold and the return.
+It is number 7 although it comes fifth, so that phases 5 and 6 mean the same in every
+session. An idle trial (target IDLE_TARGET) has the same phases and timing as a reach,
+without the clench, and the cursor stays at the centre.
 
 To add a mid-session break later: in _buildTimeline, append a segment of a new
 kind (e.g. "break") between trials, give it a trigger code in _triggerFor, and
@@ -27,15 +32,16 @@ from __future__ import annotations
 import bisect
 from dataclasses import dataclass
 
-from .config import PHASE_KEYS
-from .schedule import TrialSchedule, targetPosition
+from .config import CLENCH_KEY, PHASE_KEYS
+from .schedule import IDLE_TARGET, TrialSchedule, targetPosition
 
 # Phase numbers (1-based, as in the trigger code)
-HOLD_CENTER, CUE, MOVE_OUT, HOLD_TARGET, MOVE_BACK, HOLD_END = range(1, 7)
-PHASE_NAMES = dict(zip(range(1, 7), PHASE_KEYS))
+HOLD_CENTER, CUE, MOVE_OUT, HOLD_TARGET, MOVE_BACK, HOLD_END, CLENCH = range(1, 8)
+PHASE_NAMES = dict(zip(range(1, 8), PHASE_KEYS + (CLENCH_KEY,)))
+PHASE_ORDER = (HOLD_CENTER, CUE, MOVE_OUT, HOLD_TARGET, CLENCH, MOVE_BACK, HOLD_END)
 
-# Phases in which the active target is drawn filled
-LIT_PHASES = (CUE, MOVE_OUT, HOLD_TARGET, MOVE_BACK)
+# Phases in which the active target is drawn filled, or an idle trial says so
+LIT_PHASES = (CUE, MOVE_OUT, HOLD_TARGET, CLENCH, MOVE_BACK)
 
 START_TRIGGER = 0
 REST_TRIGGER = -999
@@ -76,8 +82,8 @@ class TaskState:
     State of the task at one instant.
 
     kind is "start", "trial", "rest" or "done". target_x/y is the current trial's
-    target (also in phases 1 and 6, when it is not drawn) and None outside trials.
-    planned_x/y is where the scripted path puts the cursor.
+    target (also in phases 1 and 6, when it is not drawn) and None outside trials and
+    in idle trials. planned_x/y is where the scripted path puts the cursor.
     """
 
     segment: Segment | None
@@ -91,6 +97,12 @@ class TaskState:
     target_y: float | None
     planned_x: float
     planned_y: float
+    # Closed loop only (closed_loop.py)
+    recenter: bool = False  # put the cursor back at the centre on this frame
+    cursorLive: bool = True  # the decoder moves the cursor
+    outcome: str = ""  # set on the frame a trial ends
+    hits: int | None = None  # targets reached and held; None in open loop
+    returns: int | None = None  # of those, back to the centre and held; None in open loop
 
 
 class TaskStateMachine:
@@ -104,6 +116,8 @@ class TaskStateMachine:
     schedule : TrialSchedule
         Target order.
     """
+
+    closedLoop = False
 
     def __init__(self, config: dict, schedule: TrialSchedule) -> None:
         self.config = config
@@ -152,8 +166,10 @@ class TaskStateMachine:
         nTrials = len(self.schedule)
         for trialIdx in range(nTrials):
             trial, target = trialIdx + 1, self.schedule[trialIdx]
-            for phase in range(1, 7):
-                add("trial", phases_ms[PHASE_NAMES[phase]], trial, target, phase)
+            for phase in PHASE_ORDER:
+                if phase == CLENCH and target == IDLE_TARGET:
+                    continue
+                add("trial", phases_ms.get(PHASE_NAMES[phase], 0), trial, target, phase)
             if trial < nTrials:
                 add("rest", self.config["rest_ms"])
         return segments
@@ -179,11 +195,14 @@ class TaskStateMachine:
         if seg.kind != "trial":
             return TaskState(seg, seg.kind, 0, 0, 0, seg.trigger, False, None, None, 0.0, 0.0)
 
+        if seg.target == IDLE_TARGET:
+            return TaskState(seg, "trial", seg.trial, seg.target, seg.phase, seg.trigger, False, None, None, 0.0, 0.0)
+
         tx, ty = self.targetPositions[seg.target]
         s = (t * 1000 - seg.start_ms) / seg.duration_ms
         if seg.phase == MOVE_OUT:
             px, py = minimumJerk(0.0, tx, s), minimumJerk(0.0, ty, s)
-        elif seg.phase == HOLD_TARGET:
+        elif seg.phase in (HOLD_TARGET, CLENCH):
             px, py = tx, ty
         elif seg.phase == MOVE_BACK:
             px, py = minimumJerk(tx, 0.0, s), minimumJerk(ty, 0.0, s)

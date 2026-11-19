@@ -20,7 +20,14 @@ where the workspace is the square [-1, 1] x [-1, 1]):
     "instruction": "Follow the dot with your tongue tip."
 }
 
+"task" is "center_out_8" or "center_out_4" and must match "nTargets".
+
 Optional keys:
+- "phases_ms.clench": after the target hold, the subject clenches their jaw for this
+  long, cued on screen, before the return (default: no clench). In closed loop the
+  cursor stays frozen on the target during it;
+- "idleTrials": add one idle trial per block, in which the subject keeps their tongue
+  still and the cursor stays at the centre (default false). Open loop only;
 - "instruction": line shown under START (default: no line);
 - "frameRate_hz": display/log rate (default 60);
 - "screen": index of the screen to show the task on (default: a screen other
@@ -29,8 +36,23 @@ Optional keys:
   next to BIOGUI's traces, like the teleprompter);
 - "windowSize": side of the floating window in pixels (default 700);
 - "stayOnTop": keep the floating window above BIOGUI (default true);
-- "holdTolerance", "reachTimeout_ms": reserved for the closed loop, must be
-  null for now.
+- closed loop only ("source": "decoded"; all three required there, and absent or
+  null otherwise):
+  - "decoder": {"path": decoder JSON, relative paths from the repository folder,
+    "gain": multiplies decoded velocity, "deadZone": speeds below it count as zero,
+    "smoothing": moving average over this many decoder outputs, and for a clench
+    decoder (analysis/clench_detect.py --save-model) optionally "clickThreshold" and
+    "clickHold_ms", which override the click settings saved with the model};
+  - "holdTolerance": how close counts as on the target or centre (workspace units);
+  - "reachTimeout_ms": time allowed for the reach, and separately for the return.
+  In closed loop, phases_ms.moveOut and moveBack are unused; the cursor ends those
+  phases. start_ms must be at least 10000: the START screen calibrates the decoder's
+  scale, and the headset takes several seconds to start sending.
+- "finetune" (open loop only, default null): the session is a calibration. When it ran
+  to the end and streaming then stops, BIOGUI runs tools/finetune_session.py in the
+  background: {"subject": folder name in sessions/, "from": CNN checkpoint (.pt) to
+  fine-tune, "closedLoopConfig": closed-loop config to point at the new model and load
+  when done}. Paths relative to the repository folder.
 
 "targetSize" and "cursorSize" are radii. Pure Python, no Qt.
 
@@ -44,9 +66,12 @@ Licensed under the Apache License, Version 2.0 (the "License");
 from __future__ import annotations
 
 import json
+import re
 
 PHASE_KEYS = ("holdCenter", "cue", "moveOut", "holdTarget", "moveBack", "holdEnd")
+CLENCH_KEY = "clench"
 
+_TASKS = ("center_out_8", "center_out_4")
 _REQUIRED = {
     "task",
     "nTrials",
@@ -69,8 +94,15 @@ _OPTIONAL = {
     "stayOnTop": True,
     "holdTolerance": None,
     "reachTimeout_ms": None,
+    "decoder": None,
+    "idleTrials": False,
+    "finetune": None,
 }
-_SOURCES = ("scripted",)
+_SOURCES = ("scripted", "decoded")
+FINETUNE_KEYS = {"subject", "from", "closedLoopConfig"}
+DECODER_KEYS = {"path", "gain", "deadZone", "smoothing"}
+DECODER_CLICK_KEYS = {"clickThreshold", "clickHold_ms"}
+MIN_DECODED_START_MS = 10000
 
 
 def _isInt(x) -> bool:
@@ -100,12 +132,14 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
     if extra:
         return None, "JSON contains unknown keys: " + ", ".join(sorted(extra))
 
-    if config["task"] != "center_out_8":
-        return None, "'task' must be \"center_out_8\"."
+    if config["task"] not in _TASKS:
+        return None, "'task' must be one of: " + ", ".join(_TASKS) + "."
     if not _isInt(config["nTrials"]) or config["nTrials"] <= 0:
         return None, "'nTrials' must be a positive integer."
     if not _isInt(config["nTargets"]) or config["nTargets"] < 2:
         return None, "'nTargets' must be an integer >= 2."
+    if config["task"] != f"center_out_{config['nTargets']}":
+        return None, f"'task' is \"{config['task']}\" but 'nTargets' is {config['nTargets']}."
     for key in ("radius", "targetSize", "cursorSize"):
         if not _isNumber(config[key]) or config[key] <= 0:
             return None, f"'{key}' must be a positive number."
@@ -113,9 +147,9 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
         return None, "'radius' + 'targetSize' must be <= 1 so targets stay in the workspace."
 
     phases = config["phases_ms"]
-    if not isinstance(phases, dict) or set(phases.keys()) != set(PHASE_KEYS):
-        return None, "'phases_ms' must have exactly the keys: " + ", ".join(PHASE_KEYS)
-    for key in PHASE_KEYS:
+    if not isinstance(phases, dict) or set(phases.keys()) - {CLENCH_KEY} != set(PHASE_KEYS):
+        return None, f"'phases_ms' must have the keys {', '.join(PHASE_KEYS)}, and optionally {CLENCH_KEY}."
+    for key in phases:
         if not _isInt(phases[key]) or phases[key] <= 0:
             return None, f"'phases_ms.{key}' must be a positive integer (milliseconds)."
     for key in ("rest_ms", "start_ms"):
@@ -126,10 +160,7 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
     if seed is not None and (not _isInt(seed) or seed < 0):
         return None, "'seed' must be null or a non-negative integer."
     if config["source"] not in _SOURCES:
-        return None, (
-            f"'source' must be one of: {', '.join(_SOURCES)}. "
-            "The decoded (closed-loop) source is not built yet."
-        )
+        return None, f"'source' must be one of: {', '.join(_SOURCES)}."
 
     out = dict(config)
     out["phases_ms"] = dict(phases)
@@ -147,10 +178,53 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
             return None, f"'{key}' must be true or false."
     if not _isInt(out["windowSize"]) or out["windowSize"] < 200:
         return None, "'windowSize' must be an integer >= 200 (pixels)."
-    for key in ("holdTolerance", "reachTimeout_ms"):
+    if not isinstance(out["idleTrials"], bool):
+        return None, "'idleTrials' must be true or false."
+    if out["source"] == "decoded":
+        if out["idleTrials"] or out["finetune"] is not None:
+            return None, "'idleTrials' and 'finetune' are for open-loop sessions only."
+        return _validateClosedLoop(out)
+    for key in ("holdTolerance", "reachTimeout_ms", "decoder"):
         if out[key] is not None:
-            return None, f"'{key}' is reserved for the closed loop and must be null for now."
+            return None, f"'{key}' is for the closed loop (\"source\": \"decoded\") and must be null here."
+    ft = out["finetune"]
+    if ft is not None:
+        if not isinstance(ft, dict) or set(ft) != FINETUNE_KEYS:
+            return None, "'finetune' needs exactly: " + ", ".join(sorted(FINETUNE_KEYS)) + "."
+        if not all(isinstance(v, str) and v for v in ft.values()):
+            return None, "'finetune' values must be non-empty strings."
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", ft["subject"]):
+            return None, "'finetune.subject' may only contain letters, digits, '_' and '-'."
+        if not ft["from"].endswith(".pt"):
+            return None, "'finetune.from' must be a CNN checkpoint (.pt)."
 
+    return out, ""
+
+
+def _validateClosedLoop(out: dict) -> tuple[dict | None, str]:
+    tol = out["holdTolerance"]
+    if not _isNumber(tol) or not 0 < tol <= 1:
+        return None, "Closed loop needs 'holdTolerance' between 0 and 1."
+    if not _isInt(out["reachTimeout_ms"]) or out["reachTimeout_ms"] <= 0:
+        return None, "Closed loop needs 'reachTimeout_ms', a positive integer (milliseconds)."
+    if out["start_ms"] < MIN_DECODED_START_MS:
+        return None, f"Closed loop needs 'start_ms' >= {MIN_DECODED_START_MS}, to calibrate the decoder."
+    d = out["decoder"]
+    if not isinstance(d, dict) or not DECODER_KEYS <= set(d) or set(d) - DECODER_KEYS - DECODER_CLICK_KEYS:
+        return None, ("Closed loop needs 'decoder' with: path, gain, deadZone, smoothing, and optionally "
+                      "clickThreshold, clickHold_ms.")
+    if not isinstance(d["path"], str) or not d["path"]:
+        return None, "'decoder.path' must be a file path."
+    if not _isNumber(d["gain"]) or d["gain"] <= 0:
+        return None, "'decoder.gain' must be a positive number."
+    if not _isNumber(d["deadZone"]) or d["deadZone"] < 0:
+        return None, "'decoder.deadZone' must be a non-negative number."
+    if not _isInt(d["smoothing"]) or d["smoothing"] < 1:
+        return None, "'decoder.smoothing' must be a positive integer."
+    if "clickThreshold" in d and (not _isNumber(d["clickThreshold"]) or not 0 < d["clickThreshold"] < 1):
+        return None, "'decoder.clickThreshold' must be a number between 0 and 1."
+    if "clickHold_ms" in d and (not _isNumber(d["clickHold_ms"]) or d["clickHold_ms"] < 0):
+        return None, "'decoder.clickHold_ms' must be a non-negative number (milliseconds)."
     return out, ""
 
 

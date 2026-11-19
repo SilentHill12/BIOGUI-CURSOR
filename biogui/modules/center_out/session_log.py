@@ -3,7 +3,8 @@ Sidecar files of a center-out session, written next to the BIOGUI recording:
 
 - <base>_cursor_log_<stamp>.csv: one row per display frame;
 - <base>_cursor_session_<stamp>.json: config, seed, target order, and the
-  planned and observed start of every segment in both clocks.
+  planned and observed start of every segment in both clocks;
+- closed loop only, <base>_cursor_decoder_<stamp>.csv: one row per decoder output.
 
 <base> is the recording path chosen in BIOGUI (directory + file name, without
 extension). With no recording, the files go to a fallback directory without a
@@ -29,8 +30,8 @@ import json
 import os
 import statistics
 
-from .schedule import TrialSchedule
-from .state_machine import Segment, TaskState, TaskStateMachine
+from .schedule import IDLE_TARGET, TrialSchedule
+from .state_machine import CLENCH, Segment, TaskState, TaskStateMachine
 
 COLUMNS = [
     "t_perf",
@@ -48,7 +49,12 @@ COLUMNS = [
     "planned_y",
     "source",
     "outcome",
+    "decoded_vx",
+    "decoded_vy",
 ]
+
+DECODER_COLUMNS = ["t_perf", "t_wall", "packet_acq_ts", "device_ts_us", "decoded_vx", "decoded_vy", "process_ms",
+                   "clench_p", "clench_engaged", "click"]  # the last three: clench decoders only, else empty
 
 _FLUSH_EVERY = 60
 
@@ -131,6 +137,14 @@ class SessionLogger:
         self._observed: dict[int, tuple[float, float]] = {}
         self._frameTimes: list[float] = []
         self._endReason = None
+        self._decoderFile = None
+        self._decoderWriter = None
+        self._decoderRows = 0
+        self._clicks: list[dict] = []
+
+    @property
+    def decoderPath(self) -> str:
+        return self.csvPath.replace("cursor_log_", "cursor_decoder_")
 
     def begin(self, perf0: float, wall0_ms: float) -> None:
         """Open the files; perf0/wall0_ms is the task's time zero in both clocks."""
@@ -139,6 +153,10 @@ class SessionLogger:
         self._csvFile = open(self.csvPath, "w", newline="", encoding="utf-8")
         self._writer = csv.writer(self._csvFile)
         self._writer.writerow(COLUMNS)
+        if self._stateMachine.closedLoop:
+            self._decoderFile = open(self.decoderPath, "w", newline="", encoding="utf-8")
+            self._decoderWriter = csv.writer(self._decoderFile)
+            self._decoderWriter.writerow(DECODER_COLUMNS)
         self._writeJson(status="running")
 
     def segmentStarted(self, seg: Segment, perf: float, wall_ms: float) -> None:
@@ -152,6 +170,7 @@ class SessionLogger:
         state: TaskState,
         cursor: tuple[float, float],
         source: str,
+        decoded: tuple[float, float] | None = None,
     ) -> None:
         if self._writer is None:
             return
@@ -172,7 +191,9 @@ class SessionLogger:
                 _fmt(state.planned_x),
                 _fmt(state.planned_y),
                 source,
-                "",  # outcome: hit/miss, closed loop only
+                state.outcome,
+                _fmt(decoded[0]) if decoded else "",
+                _fmt(decoded[1]) if decoded else "",
             ]
         )
         self._rowsSinceFlush += 1
@@ -180,12 +201,42 @@ class SessionLogger:
             self._csvFile.flush()
             self._rowsSinceFlush = 0
 
+    def logDecoder(self, perf: float, wall_ms: float, acq_ts: float, device_ts_us: float,
+                   velocity: tuple[float, float], process_ms: float, clench: float | None = None,
+                   engaged: bool | None = None, click: bool | None = None) -> None:
+        """
+        One decoder output: when it came, from which packet, and how long it took; for a
+        clench decoder also the clench probability, whether the cursor is frozen for a
+        clench, and whether a click fired on this output.
+        """
+        if self._decoderWriter is None:
+            return
+        flag = lambda b: "" if b is None else int(b)
+        self._decoderWriter.writerow([f"{perf:.6f}", f"{wall_ms:.3f}", f"{acq_ts:.6f}", f"{device_ts_us:.0f}",
+                                      _fmt(velocity[0]), _fmt(velocity[1]), f"{process_ms:.3f}",
+                                      _fmt(clench, 4), flag(engaged), flag(click)])
+        self._decoderRows += 1
+        if self._decoderRows % _FLUSH_EVERY == 0:
+            self._decoderFile.flush()
+
+    def logClick(self, perf: float, wall_ms: float, device_ts_us: float, clench: float) -> None:
+        """A click: when, and what the task was showing (the latest segment)."""
+        seg = self._stateMachine.segments[-1] if self._stateMachine.segments else None
+        self._clicks.append({
+            "t_perf": perf, "t_task_s": perf - self._perf0, "t_wall_ms": wall_ms, "device_ts_us": device_ts_us,
+            "clench_p": clench, "segment": seg.kind if seg else None, "trial": seg.trial if seg else 0,
+            "target": seg.target if seg else 0, "phase": seg.phase if seg else 0,
+        })
+
     def close(self, reason: str) -> None:
         """Close the frame log and write the final session file."""
         if self._csvFile is None:
             return
         self._csvFile.close()
         self._csvFile, self._writer = None, None
+        if self._decoderFile is not None:
+            self._decoderFile.close()
+            self._decoderFile, self._decoderWriter = None, None
         self._endReason = reason
         self._writeJson(status="finished" if reason == "completed" else "stopped")
 
@@ -226,10 +277,14 @@ class SessionLogger:
                 "start": 0,
                 "rest": -999,
                 "trial": "trial*100 + target*10 + phase",
+                "idleTarget": IDLE_TARGET,
+                "clenchPhase": CLENCH,
                 "afterEnd": 0,
             },
             "frameIntervals": frameIntervalStats(self._frameTimes),
             "frameLog": os.path.basename(self.csvPath),
+            "trials": list(getattr(sm, "results", [])),
+            **({"clicks": self._clicks} if self._clicks or "click" in self._extra else {}),
             **self._extra,
             "segments": segments,
         }

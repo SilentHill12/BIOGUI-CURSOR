@@ -490,6 +490,7 @@ class StreamingController(QObject):
     """
 
     signalsReady = Signal(list)
+    rawSignalsReady = Signal(list)
     errorOccurred = Signal(str)
 
     def __init__(
@@ -643,6 +644,8 @@ class StreamingController(QObject):
         self._dataSourceWorker.errorOccurred.connect(self._handleErrors)
         self._preprocessor.signalsReady.connect(lambda d: self.signalsReady.emit(d))
         self._preprocessor.errorOccurred.connect(self._handleErrors)
+        # Unfiltered signals, as written to the .bio, for live decoding
+        self._preprocessor.rawSignalsReady.connect(lambda d: self.rawSignalsReady.emit(d))
 
         if self._fileWriterWorker is not None and self._fileWriterThread is not None:
             self._preprocessor.rawSignalsReady.connect(self._fileWriterWorker.write)
@@ -660,8 +663,8 @@ class StreamingController(QObject):
             self._fileWriterThread.quit()
             self._fileWriterThread.wait()
             self._fileWriterWorker.trigger = None
-            self._preprocessor.rawSignalsReady.disconnect()
 
+        self._preprocessor.rawSignalsReady.disconnect()
         self._dataSourceWorker.dataPacketReady.disconnect()
         self._dataSourceWorker.errorOccurred.disconnect()
         self._preprocessor.signalsReady.disconnect()

@@ -11,11 +11,14 @@ Licensed under the Apache License, Version 2.0 (the "License");
 
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QCloseEvent, QColor, QFont, QKeyEvent, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-from .state_machine import TaskState
+from .schedule import IDLE_TARGET
+from .state_machine import CLENCH, LIT_PHASES, TaskState
 
 # Fraction of the shorter window side used by the square workspace
 AREA_FRACTION = 0.9
@@ -26,10 +29,13 @@ OUTLINE_REST = QColor(70, 70, 78, 70)
 CENTER = QColor(150, 150, 160)
 CENTER_REST = QColor(80, 80, 88)
 TARGET_LIT = QColor("#f5a623")
-CURSOR = QColor("#00d5ff")
+TARGET_CLENCH = QColor("#ff2d9b")
+CURSOR =QColor("#00d5ff")
 CURSOR_REST = QColor("#2a5560")
 TEXT = QColor(230, 230, 235)
 TEXT_DIM = QColor(130, 130, 140)
+CLICK = QColor(255, 255, 255)
+CLICK_FLASH_S = 0.35  # how long a click's flash stays on screen
 
 
 def worldToScreen(x: float, y: float, cx: float, cy: float, half: float) -> tuple[float, float]:
@@ -68,6 +74,11 @@ class CenterOutWidget(QWidget):
         self._state: TaskState | None = None
         self._cursor = (0.0, 0.0)
         self._lastTrial = 0
+        self._status = ""
+        # Clench decoders only: None until the controller reports a clench state
+        self._clicks: int | None = None
+        self._clenchEngaged = False
+        self._flashUntil = 0.0
 
     # ---------- Geometry ----------
 
@@ -86,6 +97,19 @@ class CenterOutWidget(QWidget):
         self._cursor = cursor
         if state.trial:
             self._lastTrial = state.trial
+        self.update()
+
+    def setClench(self, engaged: bool, clicks: int, click: bool) -> None:
+        """Clench decoder: cursor frozen for a clench, clicks so far, and whether one just fired (flash)."""
+        self._clenchEngaged = engaged
+        self._clicks = clicks
+        if click:
+            self._flashUntil = time.monotonic() + CLICK_FLASH_S
+        self.update()
+
+    def setStatus(self, text: str) -> None:
+        """A short warning shown in a corner (e.g. no EMG arriving)."""
+        self._status = text
         self.update()
 
     # ---------- Drawing ----------
@@ -119,11 +143,17 @@ class CenterOutWidget(QWidget):
             for x, y in self._targetPositions.values():
                 self._circle(p, x, y, targetR)
 
-        # Active target, filled during cue / move out / hold / move back
+        # Active target, filled during cue / move out / hold / clench / move back. The
+        # clench cue changes the target, where the subject is looking, and adds a word.
+        clench = state is not None and state.phase == CLENCH
         if state is not None and state.targetLit:
             p.setPen(Qt.NoPen)
-            p.setBrush(TARGET_LIT)
+            p.setBrush(TARGET_CLENCH if clench else TARGET_LIT)
             self._circle(p, state.target_x, state.target_y, targetR)
+            if clench:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(TARGET_CLENCH, 5))
+                self._circle(p, state.target_x, state.target_y, targetR * 1.6)
 
         # Centre marker
         p.setBrush(Qt.NoBrush)
@@ -143,20 +173,38 @@ class CenterOutWidget(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(CURSOR_REST if kind == "rest" else CURSOR)
             self._circle(p, self._cursor[0], self._cursor[1], cursorR)
+            # Clench decoder: a thin ring while the cursor is frozen for a clench, a wide
+            # bright one (and the window's edge) for a moment after a click
+            if time.monotonic() < self._flashUntil:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(CLICK, 6))
+                self._circle(p, self._cursor[0], self._cursor[1], cursorR * 2.4)
+                p.setPen(QPen(CLICK, 8))
+                p.drawRect(QRectF(self.rect()).adjusted(4, 4, -4, -4))
+            elif self._clenchEngaged:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(CLICK, 2))
+                self._circle(p, self._cursor[0], self._cursor[1], cursorR * 1.5)
             if kind == "rest":
                 rect = QRectF(0, cy + 0.2 * half, self.width(), 0.15 * half)
                 self._text(p, rect, "rest", 18, TEXT_DIM, Qt.AlignHCenter | Qt.AlignTop)
+            elif clench:
+                rect = QRectF(0, cy + 0.15 * half, self.width(), 0.3 * half)
+                self._text(p, rect, "CLENCH", 40, TARGET_CLENCH, Qt.AlignHCenter | Qt.AlignTop)
+            elif state.target == IDLE_TARGET and state.phase in LIT_PHASES:
+                rect = QRectF(0, cy + 0.15 * half, self.width(), 0.3 * half)
+                self._text(p, rect, "IDLE", 40, TEXT, Qt.AlignHCenter | Qt.AlignTop)
 
-        # Trial counter
+        # Trial counter, with target hits and returns in closed loop
         rect = QRectF(self.rect()).adjusted(16, 16, -16, -16)
-        self._text(
-            p,
-            rect,
-            f"{self._lastTrial} / {self._nTrials}",
-            12,
-            TEXT_DIM,
-            Qt.AlignRight | Qt.AlignBottom,
-        )
+        counter = f"{self._lastTrial} / {self._nTrials}"
+        if state is not None and state.hits is not None:
+            counter += f"   hits {state.hits}   returns {state.returns or 0}"
+        if self._clicks is not None:
+            counter += f"   clicks {self._clicks}"
+        self._text(p, rect, counter, 12, TEXT_DIM, Qt.AlignRight | Qt.AlignBottom)
+        if self._status:
+            self._text(p, rect, self._status, 12, TEXT, Qt.AlignLeft | Qt.AlignBottom)
         p.end()
 
     # ---------- Window ----------

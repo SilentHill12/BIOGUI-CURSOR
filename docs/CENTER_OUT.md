@@ -31,10 +31,25 @@ Then:
 
 `configs/center_out_test.json` is a 20 s version (8 short trials) for checking the setup.
 
+## Four targets, idle trials and the clench
+
+`configs/center_out_4.json` (**Browse config**) has four targets, 1 right, 2 up, 3 left, 4 down, and two additions.
+Either one can be used on its own, in open loop only:
+
+- **Idle trials** (`"idleTrials": true`): each shuffled block has one idle trial per four reaches, so use a multiple of
+  5 for `nTrials`. The timing is a reach's without the clench. The cursor stays at the center, and IDLE shows from the
+  cue until the end of the return phase. The subject keeps their tongue still. The target code is 9.
+- **Clench** (`"clench"` in `phases_ms`): after the target hold, the target and a ring around it turn magenta and
+  CLENCH shows, for this long. Then the return plays. The phase code is 7, although it comes fifth: 1, 2, 3, 4, 7, 5, 6.
+  That way 5 and 6 mean the same in every session. Idle trials have no clench.
+
+Both are ordinary labels for `align_session.py` and `segment_session.py`. In training, the planned velocity is zero
+during idle trials and the clench, so the decoder learns that neither should move the cursor.
+
 ## What gets recorded
 
 - **Trigger** (in the `.bio`): `0` on the START screen and after the end, `trial*100 + target*10 + phase` during
-  trials (trial 1-64, target 1-8 counterclockwise from the right, phase 1-6), `-999` during rests. It is set at the
+  trials (target counterclockwise from the right, or 9 for idle; phase 1-6, or 7 for the clench), `-999` during rests. It is set at the
   start of every segment, within one display frame.
 - **`<recording>_cursor_log_<stamp>.csv`**, next to the `.bio`: one row per frame (~60 Hz) with `t_perf`, `t_wall`
   (Unix ms), `segment`, `trial`, `target`, `phase`, `trigger`, `cursor_x/y` (shown), `target_x/y`, `planned_x/y`,
@@ -112,9 +127,134 @@ python -m pytest tests -q
 python tools/center_out_timing_run.py --config configs/center_out_8.json --offscreen
 ```
 
-## Closing the loop later
+## Closed loop
 
-Write `DecodedSource.position(t)` in `sources.py`, add `"decoded"` to the allowed sources in `config.py` and to
-`makeSource`. Hit/miss, hold tolerance and timeout go in the runner, with `holdTolerance` / `reachTimeout_ms` in the
-config and the `outcome` column in the log. A mid-session break is one more segment kind in
-`TaskStateMachine._buildTimeline`.
+Set `"source": "decoded"` in the config (example: `configs/center_out_closed_loop.json`). Each EMG packet then goes
+through causal features and a decoder, the decoded velocity moves the cursor, and the cursor ends the movement phases.
+
+| piece | file | what it does |
+|---|---|---|
+| raw EMG | `StreamingController.rawSignalsReady` | unfiltered packets, as written to the `.bio` |
+| features | `live_features.py` | skips the first packet, fills dropouts, filters, 200 ms windows every 50 ms, one scale from the START screen and one running level; also used for training, so a decoder sees what it was trained on |
+| decoder | `decoder.py` | a JSON file with the model, its channels and feature settings; `predict()` gives (vx, vy) |
+| cursor | `DecodedSource` in `sources.py` | integrates velocity at the display rate; `gain`, `deadZone` and `smoothing` in the config |
+| task | `closed_loop.py` | same phases and trigger codes as open loop; `holdTolerance` and `reachTimeout_ms` in the config |
+
+**Config vs decoder settings.** Gain, dead zone and smoothing can be changed in the config at any time. Window length
+and history are part of the decoder file, because they must match training.
+
+**Adding a decoder (MLP, CNN):** write a `Decoder` subclass with `predict()` and add it to `DECODER_KINDS` in
+`decoder.py`. Nothing else changes. Decoding runs on BIOGUI's main thread, so `predict()` must be fast; the decoder
+log's `process_ms` column shows the time per packet.
+
+**Task timing.** The cursor is frozen at the center during hold-center, cue and rest, and moves in the other phases. A
+trial's outcome is `hit` (target and return), `timeout_reach` or `timeout_return`. Target hits and returns are counted
+apart: the screen shows `hits` (target reached and held, so `timeout_return` trials count) and `returns` (also back to
+the center and held), and each trial in the session file has `target_hit`, `returned`, `reach_ms` and `return_ms`.
+The START screen calibrates the decoder, so it has to last at least 10 s, and the subject should rest during it.
+
+**CNN feature settings.** A CNN checkpoint (`analysis/decoder_quickstart.py --save-model`) stores its filters
+(`--highpass`, `--lowpass`, `--harmonics`) and whether it uses channel ratios (`--ratios`: each channel's log envelope
+minus the mean over channels, which removes overall loudness). The live features read them from the checkpoint; older
+checkpoints load with the defaults (20 Hz high-pass, 8 notches, no ratios).
+
+**Jaw-clench clicks.** A clench decoder is the same causal CNN with a third output, the clench probability, trained
+on a `center_out_4` session with the clench phase:
+
+```bash
+python analysis/clench_detect.py Data/aligned/<subject>_<stamp>_aligned.npz --drop-channels 2 6 7 --save-model models/clench_<subject>_<stamp>.pt
+```
+
+It also scores clicks offline (leave-one-block-out) and saves the click settings with the model: a click fires once
+the probability has stayed above `--threshold` (default 0.8) for `--hold-ms` (default 100), and the next click needs
+the probability below half the threshold for 150 ms. Point a closed-loop config at the `.pt` like any CNN (example:
+`configs/center_out_closed_loop_clench_subject2.json`); `decoder.clickThreshold` / `decoder.clickHold_ms` in the config
+override the saved settings. Live, the cursor freezes from the first window above the threshold until the detector
+re-arms, each click flashes a white ring around the cursor and the window's edge, and the corner counts `clicks`.
+Clicks wait until the CNN has a full receptive field (~1.5 s after START). `"clench"` in `phases_ms` now also works in
+closed loop: after a held target, CLENCH is cued for that long with the cursor frozen on the target, then the return.
+The decoder log gains `clench_p`, `clench_engaged` and `click`, and the session file `click` (settings) and `clicks`
+(time, trial and phase of each). Inputs are standardized with one mean and SD over all channels (no per-channel
+normalization). The click rule is in `biogui/modules/center_out/click.py`, shared by the offline script.
+`tools/finetune_session.py` fine-tunes a clench model too (both outputs, shared normalization; the calibration must
+have the clench phase, e.g. `configs/center_out_4_calibration_subject2.json`), and its check adds `clicks` rows.
+Step by step on the lab PC: [CLENCH_LAB_RUNBOOK.md](CLENCH_LAB_RUNBOOK.md).
+
+`clench_detect.py --level-ratios` gives the CNN channel ratios (each channel's log envelope minus the mean over
+channels) plus that mean as one more input (overall loudness, where the clench is), each standardized on its own;
+`--extra <aligned ...>` adds more sessions to training (only the first is scored). On subject0 (2026-11-17) this
+decoded direction on a new day far better than the plain log envelopes (83% vs 67% within ±22.5° on that day's
+calibration) with the same clicks. A checkpoint with it has 14 inputs for 13 channels; BIOGUI must be restarted after
+updating to this code, since the live features are loaded at start.
+
+**Diagonals.** A model trained on the four cardinal targets does not decode diagonals (subject0, 2026-11-17: 17% of
+diagonal move-out windows within ±22.5°, against 67% when trained on diagonals too; `analysis/diagonal_test.py`).
+Use 8-target sessions for that: `configs/center_out_8_clench.json` (64 trials with the clench, open loop),
+`configs/center_out_8_calibration_subject0.json` and `configs/center_out_8_closed_loop_clench_subject0.json`.
+
+**Headset drops in training data.** Phases (and rests) missing more than 10% of their samples get no labels in
+training and fine-tuning, and no click scoring; their EMG stays as input context (`compute_envelopes(...,
+max_phase_drop=0.1)`). A window inside a gap repeats the previous window. `tools/check_channels.py` flags dead and
+duplicate channels against a model's; `tools/summarize_clicks.py` scores the clicks of a closed-loop run.
+
+**Daily calibration (fine-tuning).** A model from another day decodes poorly until it is calibrated on that day's EMG.
+Before a closed-loop run, with the headset on:
+
+1. Load `configs/center_out_4_calibration_subject0.json` in the Center-out task panel and record it (16 trials, 4 per
+   direction, about 3 minutes, open loop), same mapping as the model.
+2. When the DONE screen shows, press Stop streaming. BIOGUI then fine-tunes in the background (GPU if there is one,
+   under a minute) and shows progress and the check in the panel. When it says "ready for the closed loop", the
+   closed-loop config, already pointing at the new model, is loaded: start streaming again for the closed loop.
+
+The config's `"finetune"` section says what to fine-tune: `{"subject", "from" (the starting model), "closedLoopConfig"}`.
+For another subject, copy the file and change these three. A calibration stopped before the end does not fine-tune,
+and the task will not start while a fine-tune is still running. If it fails, the panel says so and the closed-loop
+config is left as it was.
+
+The same, by hand (what the panel runs):
+
+```bash
+python tools/finetune_session.py Data/<folder>/<prefix>cursor_session_<stamp>.json --subject subject0 --from models/cnn_subject0_2026-11-08_two_sessions.pt --config configs/center_out_closed_loop_subject0.json
+```
+
+It keeps the calibration in `sessions/<subject>/<stamp>`, aligns it, prints a check (each 8-trial block scored by a
+model fine-tuned on the other: as is, re-standardized only, fine-tuned), saves `models/<model>_ft_<stamp>.pt`, and
+changes only the decoder path in the config. Fine-tuning re-standardizes each channel with the calibration's mean and SD
+and trains all weights a little further. Then run the closed loop as usual.
+
+**Testing without a headset:**
+
+```bash
+python tools/align_session.py sessions/<subject>/<stamp>
+```
+```bash
+python tools/train_placeholder_decoder.py sessions/<subject>/<stamp> --drop-channels 2 6 7 --out decoders/placeholder_subject1.json
+```
+```bash
+python tools/replay_closed_loop.py sessions/<subject>/<stamp> --config configs/center_out_closed_loop.json --trials 4
+```
+
+The replay sends a recording's packets through the real module and checks that live and direct decoder outputs match.
+It tests the plumbing only: nobody is responding to the cursor, so expect mostly timeouts.
+
+For the whole app with no headset, `tools/fake_gapwatch.py` streams a recording to BIOGUI's TCP port in the headset's
+byte format. Start BIOGUI, press Start streaming, then:
+
+```bash
+python tools/fake_gapwatch.py sessions/subject0/2026-10-29_14-51-18
+```
+
+**Choosing a decoder:** set `decoder.path` in the config, then load that config with **Browse config**. One config per
+decoder is the simplest way to switch. It can be a JSON decoder or a CNN checkpoint (`.pt`) from
+`analysis/decoder_quickstart.py --save-model`; PyTorch is only needed for a CNN. Example:
+`configs/center_out_closed_loop_replay_cnn_subject0.json`.
+
+**CPU and GPU:** on this PC, training uses the GPU automatically, given a CUDA build of PyTorch (`BioGuiGAP_cursor` has
+one: `pip install torch==2.15.0+cu132 --index-url https://download.pytorch.org/whl/cu132`). Live decoding runs on the
+CPU: the CNN takes under a millisecond per output there, and a GPU is no faster at this size.
+
+**What gets written:** the usual frame log and session file (now with `trials`, `decoder`, `decoded_vx/vy`), plus
+`<recording>_cursor_decoder_<stamp>.csv` with one row per decoder output. `keep_session.py` keeps it too;
+`align_session.py` doesn't support closed-loop sessions yet.
+
+A mid-session break is one more segment kind in `TaskStateMachine._buildTimeline`.

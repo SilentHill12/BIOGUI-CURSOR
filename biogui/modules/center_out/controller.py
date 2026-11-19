@@ -8,6 +8,18 @@ The trigger is set at the start of every segment on all streaming controllers
 recording (see session_log.py). The task stops when it is done, when streaming
 stops, when the app closes, or when its window is closed (Esc).
 
+With "source": "decoded" in the config the loop is closed: each EMG packet goes
+through live_features.py and the decoder (decoder.py), the decoded velocity moves the
+cursor (DecodedSource), and the cursor ends the movement phases (closed_loop.py).
+With a clench decoder (analysis/clench_detect.py --save-model), its clench probability
+also goes through a ClickDetector (click.py): the cursor freezes while a clench is
+detected, and each click is logged and flashed on screen.
+
+A config with "finetune" is a calibration: once it has run to the end and streaming
+stops (the .bio is written by then), tools/finetune_session.py runs in a separate
+process. The panel shows its progress, and when it succeeds the closed-loop config it
+updated is loaded in the panel, ready for the next streaming.
+
 
 Copyright 2026
 
@@ -19,9 +31,11 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -36,7 +50,10 @@ from PySide6.QtWidgets import (
 from biogui.controllers import MainController
 from biogui.views import MainWindow
 
+from .click import DEFAULT_REARM_WINDOWS, ClickDetector
+from .closed_loop import ClosedLoopStateMachine
 from .config import loadCenterOutConfig
+from .decoder import loadDecoder
 from .runner import TaskRunner
 from .schedule import TrialSchedule
 from .session_log import SessionLogger, fileStamp, sidecarPaths
@@ -46,8 +63,15 @@ from .widget import CenterOutWidget
 
 _logger = logging.getLogger(__name__)
 
+REPO_DIR = Path(__file__).resolve().parents[3]
+
 # Sidecar files go here when no data source records to a file
-FALLBACK_DIR = str(Path(__file__).resolve().parents[3] / "Data")
+FALLBACK_DIR = str(REPO_DIR / "Data")
+
+
+def decoderFile(config: dict) -> str:
+    """The config's decoder path; relative paths are from the repository folder."""
+    return str((REPO_DIR / config["decoder"]["path"]).resolve())
 
 
 class _CenterOutConfigWidget(QWidget):
@@ -66,11 +90,14 @@ class _CenterOutConfigWidget(QWidget):
         self.pathLabel = QLabel("No config loaded", self.groupBox)
         self.pathLabel.setWordWrap(True)
         self.summaryLabel = QLabel("", self.groupBox)
+        self.statusLabel = QLabel("", self.groupBox)  # calibration / fine-tuning progress
+        self.statusLabel.setWordWrap(True)
 
         boxLayout = QVBoxLayout(self.groupBox)
         boxLayout.addWidget(self.browseButton)
         boxLayout.addWidget(self.pathLabel)
         boxLayout.addWidget(self.summaryLabel)
+        boxLayout.addWidget(self.statusLabel)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.groupBox)
@@ -97,6 +124,9 @@ class _CenterOutConfigWidget(QWidget):
     def configPath(self) -> str:
         return self._configPath
 
+    def setStatus(self, text: str) -> None:
+        self.statusLabel.setText(text)
+
     def setEnabledChecked(self, checked: bool) -> None:
         """Tick or untick the box from code, with the same effect as clicking it."""
         self.groupBox.setChecked(checked)
@@ -110,13 +140,27 @@ class _CenterOutConfigWidget(QWidget):
             else:
                 QMessageBox.critical(self, "Invalid center-out config", err)
             return False
+        if config["source"] == "decoded":
+            try:
+                loadDecoder(decoderFile(config))
+            except ValueError as e:
+                if quiet:
+                    _logger.warning("Invalid decoder in %s: %s", filePath, e)
+                else:
+                    QMessageBox.critical(self, "Invalid decoder", str(e))
+                return False
         self._config = config
         self._configPath = filePath
         self.pathLabel.setText(filePath)
-        sm = TaskStateMachine(config, TrialSchedule(config["nTrials"], config["nTargets"], 0))
-        self.summaryLabel.setText(
-            f"{config['nTrials']} trials, {sm.duration_s / 60:.1f} min, source: {config['source']}"
-        )
+        if config["source"] == "decoded":
+            self.summaryLabel.setText(f"{config['nTrials']} trials, closed loop, decoder "
+                                      f"{Path(config['decoder']['path']).name}")
+        else:
+            sm = TaskStateMachine(config, TrialSchedule(config["nTrials"], config["nTargets"], 0, config["idleTrials"]))
+            self.summaryLabel.setText(
+                f"{config['nTrials']} trials, {sm.duration_s / 60:.1f} min, source: {config['source']}"
+                + (", then fine-tunes" if config["finetune"] else "")
+            )
         self._controller.armTriggers()
         return True
 
@@ -155,6 +199,19 @@ class CenterOutController(QObject):
         self._logger: SessionLogger | None = None
         self._widget: CenterOutWidget | None = None
         self._stopping = False
+
+        # Closed loop
+        self._decoder = None
+        self._liveFeatures = None
+        self._source = None
+        self._emgController = None
+        self._clicker: ClickDetector | None = None  # clench decoders only
+
+        # Calibration, then fine-tuning
+        self._pendingFinetune: tuple[str, dict] | None = None  # (session JSON, finetune settings)
+        self._finetuneProc: QProcess | None = None
+        self._finetuneLines: list[str] = []
+        self._finetuneSettings: dict | None = None
 
     @property
     def configWidget(self) -> _CenterOutConfigWidget:
@@ -254,10 +311,19 @@ class CenterOutController(QObject):
         if not self._confWidget.enabled or self._runner is not None:
             return
         config = self._confWidget.config
+        if self.finetuning:
+            self._confWidget.setStatus("Fine-tuning is still running: task not started. Stop streaming and wait.")
+            _logger.warning("Fine-tuning still running; center-out task not started.")
+            return
+        self._pendingFinetune = None
 
-        schedule = TrialSchedule(config["nTrials"], config["nTargets"], config["seed"])
-        stateMachine = TaskStateMachine(config, schedule)
+        schedule = TrialSchedule(config["nTrials"], config["nTargets"], config["seed"], config["idleTrials"])
+        closedLoop = config["source"] == "decoded"
+        stateMachine = (ClosedLoopStateMachine if closedLoop else TaskStateMachine)(config, schedule)
         source = makeSource(config, stateMachine)
+        extra = {}
+        if closedLoop and not self._startDecoding(config, source, extra):
+            return
 
         recordings = self._recordingPaths()
         recordingBase = next(iter(recordings.values()), None)
@@ -265,7 +331,7 @@ class CenterOutController(QObject):
             _logger.warning("No data source records to a file; cursor logs go to %s.", self._fallbackDir)
         csvPath, jsonPath = sidecarPaths(recordingBase, self._fallbackDir, fileStamp())
         self._logger = SessionLogger(
-            csvPath, jsonPath, config, schedule, stateMachine, extra={"recordings": recordings}
+            csvPath, jsonPath, config, schedule, stateMachine, extra={"recordings": recordings, **extra}
         )
         self._runner = TaskRunner(stateMachine, source, self._setTrigger, self._logger)
 
@@ -278,10 +344,80 @@ class CenterOutController(QObject):
         self._onFrame()
         _logger.info("Center-out task started: seed %d, logging to %s", schedule.seed, csvPath)
 
+    # ---------- Closed loop ----------
+
+    def _startDecoding(self, config: dict, source, extra: dict) -> bool:
+        """Load the decoder and listen to the raw EMG. False if that is not possible."""
+        try:
+            self._decoder, self._liveFeatures, bundle = loadDecoder(decoderFile(config))
+        except ValueError as e:
+            QMessageBox.critical(self._confWidget, "Invalid decoder", str(e))
+            return False
+        self._emgController = next(
+            (c for c in self._streamingControllers.values() if "emg" in c.sigInfo and "ts" in c.sigInfo), None
+        )
+        if self._emgController is None:
+            QMessageBox.critical(self._confWidget, "No EMG source",
+                                 "Closed loop needs a data source with 'emg' and 'ts' signals.")
+            return False
+        self._source = source
+        self._emgController.rawSignalsReady.connect(self._onRawSignals)
+        extra["decoder"] = {"file": decoderFile(config), "kind": bundle["kind"], "channels": bundle["channels"],
+                            "features": self._liveFeatures.spec, "trained_on": bundle.get("trained_on")}
+        self._clicker = None
+        if self._decoder.clickSettings is not None:
+            # Clench decoder: the click settings saved with the model, unless the config overrides them
+            s, d = self._decoder.clickSettings, config["decoder"]
+            threshold = d.get("clickThreshold", s["threshold"])
+            hold_ms = d.get("clickHold_ms", s["hold_ms"])
+            holdWindows = int(round(hold_ms / 1000 / self._liveFeatures.spec["step_s"]))
+            self._clicker = ClickDetector(threshold, holdWindows, s.get("rearm_windows", DEFAULT_REARM_WINDOWS))
+            extra["click"] = {"threshold": threshold, "hold_ms": hold_ms, "hold_windows": holdWindows,
+                              "rearm_windows": self._clicker.rearmWindows}
+        return True
+
+    def _stopDecoding(self) -> None:
+        if self._emgController is not None:
+            self._emgController.rawSignalsReady.disconnect(self._onRawSignals)
+        self._emgController = self._decoder = self._liveFeatures = self._source = None
+        self._clicker = None
+
+    def _onRawSignals(self, signals: list) -> None:
+        """Each packet: features, then decoded velocity for the cursor."""
+        if self._liveFeatures is None or self._runner is None:
+            return
+        data = {s.sigName: s for s in signals}
+        started = time.perf_counter()
+        for window in self._liveFeatures.process(data["emg"].data, data["ts"].data):
+            if window.x is None:
+                continue
+            velocity = self._decoder.predict(window.x)
+            self._source.setVelocity(*velocity)
+            clench = engaged = click = None
+            if self._clicker is not None:
+                clench = self._decoder.clench
+                # no clicks until the CNN has a full receptive field of history (~1.5 s after START)
+                click = self._clicker.update(clench) if getattr(self._decoder, "warm", True) else False
+                engaged = self._clicker.engaged
+                self._source.setFrozen(engaged)  # the cursor holds still while a clench is detected
+            now = time.perf_counter()
+            wall_ms = time.time() * 1000
+            if self._logger is not None:
+                self._logger.logDecoder(now, wall_ms, data["emg"].acq_ts, window.device_ts_us,
+                                        velocity, (now - started) * 1000, clench, engaged, click)
+                if click:
+                    self._logger.logClick(now, wall_ms, window.device_ts_us, clench)
+            if self._widget is not None and self._clicker is not None:
+                self._widget.setClench(engaged, self._clicker.clicks, click)
+
     def _onFrame(self) -> None:
         if self._runner is None:
             return
         state, cursor = self._runner.tick()
+        if self._liveFeatures is not None and state.kind != "start":
+            self._liveFeatures.finishCalibration()
+            if self._widget is not None:
+                self._widget.setStatus("" if self._liveFeatures.calibrated else "waiting for EMG")
         if self._widget is not None:
             self._widget.setFrame(state, cursor)
         if self._runner.done:
@@ -289,6 +425,13 @@ class CenterOutController(QObject):
             self._frameTimer.stop()
             self._runner.stop("completed")
             self._runner = None
+            self._stopDecoding()
+            finetune = self._confWidget.config.get("finetune")
+            if finetune and self._logger is not None:
+                self._pendingFinetune = (self._logger.jsonPath, dict(finetune))
+                self._confWidget.setStatus("Calibration done. Stop streaming to start fine-tuning.")
+                if self._widget is not None:
+                    self._widget.setStatus("calibration done: stop streaming to fine-tune")
 
     def stopTask(self, reason: str) -> None:
         """Stop the task, close its window and set the trigger back to 0."""
@@ -300,6 +443,7 @@ class CenterOutController(QObject):
             if self._runner is not None:
                 self._runner.stop(reason)
                 self._runner = None
+            self._stopDecoding()
             if self._widget is not None:
                 widget, self._widget = self._widget, None
                 widget.close()
@@ -313,9 +457,85 @@ class CenterOutController(QObject):
 
     def _onStreamingStopped(self) -> None:
         self.stopTask("streaming stopped")
+        if self._pendingFinetune is not None:
+            jsonPath, settings = self._pendingFinetune
+            self._pendingFinetune = None
+            self.startFinetune(jsonPath, settings)
 
     def _onAppClosed(self) -> None:
         self.stopTask("app closed")
+        if self.finetuning:
+            self._finetuneProc.kill()
+            self._finetuneProc.waitForFinished(3000)
 
     def _onWidgetClosed(self) -> None:
         self.stopTask("window closed")
+
+
+    # ---------- Fine-tuning after a calibration ----------
+
+    @property
+    def finetuning(self) -> bool:
+        return self._finetuneProc is not None and self._finetuneProc.state() != QProcess.NotRunning
+
+    def finetuneCommand(self, jsonPath: str, settings: dict) -> list[str]:
+        """Arguments for tools/finetune_session.py (run with this Python, from the repository folder)."""
+        return [str(REPO_DIR / "tools" / "finetune_session.py"), jsonPath, "--subject", settings["subject"],
+                "--from", settings["from"], "--config", settings["closedLoopConfig"]]
+
+    def startFinetune(self, jsonPath: str, settings: dict) -> None:
+        """Run the fine-tuning of a finished calibration in a separate process."""
+        if self.finetuning:
+            return
+        proc = QProcess(self)
+        proc.setWorkingDirectory(str(REPO_DIR))
+        proc.setProcessChannelMode(QProcess.MergedChannels)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONUNBUFFERED", "1")  # progress lines as they come
+        proc.setProcessEnvironment(env)
+        proc.readyReadStandardOutput.connect(self._onFinetuneOutput)
+        proc.finished.connect(self._onFinetuneFinished)
+        proc.errorOccurred.connect(self._onFinetuneError)
+        self._finetuneProc, self._finetuneLines, self._finetuneSettings = proc, [], settings
+        self._confWidget.setStatus(f"Fine-tuning {Path(settings['from']).name} on the calibration... "
+                                   "Wait before starting the closed loop.")
+        _logger.info("Fine-tuning: %s", " ".join(self.finetuneCommand(jsonPath, settings)))
+        proc.start(sys.executable, self.finetuneCommand(jsonPath, settings))
+
+    def _onFinetuneOutput(self) -> None:
+        if self._finetuneProc is None:
+            return
+        text = bytes(self._finetuneProc.readAllStandardOutput()).decode("utf-8", "replace")
+        for line in text.splitlines():
+            if line.strip() and "Warning" not in line:
+                self._finetuneLines.append(line.rstrip())
+                _logger.info("finetune: %s", line.rstrip())
+                self._confWidget.setStatus("Fine-tuning... " + line.strip()[:120])
+
+    def _onFinetuneError(self, error) -> None:
+        if error == QProcess.FailedToStart:
+            self._confWidget.setStatus(f"Fine-tuning could not start ({sys.executable}).")
+            self._finetuneProc = None
+
+    def _onFinetuneFinished(self, exitCode: int, exitStatus) -> None:
+        self._onFinetuneOutput()
+        settings, lines = self._finetuneSettings, self._finetuneLines
+        self._finetuneProc = None
+        if exitCode != 0 or exitStatus != QProcess.NormalExit:
+            tail = "\n".join(lines[-8:]) or "(no output)"
+            self._confWidget.setStatus(f"Fine-tuning failed (exit {exitCode}); the closed-loop config is unchanged.")
+            QMessageBox.warning(self._confWidget, "Fine-tuning failed", tail)
+            return
+        check = [ln.strip() for ln in lines if ln.strip().startswith(("as is", "re-standardized", "fine-tuned"))]
+        saved = next((ln for ln in lines if ln.startswith("saved ")), "")
+        path = settings["closedLoopConfig"]
+        loaded = self._confWidget.loadConfig(path if os.path.isabs(path) else str(REPO_DIR / path))
+        status = ["Fine-tuned. " + saved[len("saved "):]]
+        if check:
+            status.append("Check (±45°, ±22.5°, reach trials): " + "; ".join(" ".join(c.split()) for c in check))
+        clicks = [ln.strip()[len("clicks "):] for ln in lines if ln.strip().startswith("clicks ") and "/min" in ln]
+        if clicks:  # clench models only
+            status.append("Clicks (clenches clicked, false/min): " + "; ".join(" ".join(c.split()) for c in clicks))
+        status.append(f"Loaded {Path(path).name}: ready for the closed loop." if loaded
+                      else f"Could not load {path}.")
+        self._confWidget.setStatus("\n".join(status))

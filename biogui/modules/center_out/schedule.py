@@ -16,6 +16,10 @@ import math
 import random
 import secrets
 
+# "Target" of an idle trial, in the schedule and the trigger code. A single digit that
+# no reach target uses, whichever task is running.
+IDLE_TARGET = 9
+
 
 def targetPosition(target: int, nTargets: int, radius: float) -> tuple[float, float]:
     """
@@ -34,10 +38,10 @@ class TrialSchedule:
     """
     Block-randomized target order.
 
-    Each block of nTargets trials is a shuffle of all targets. No target appears
-    twice in a row, including across a block boundary: if a block would start with
-    the target that ended the previous one, that block is reshuffled. If nTrials is
-    not a multiple of nTargets, the last block is cut short.
+    Each block is a shuffle of all targets, plus one idle trial if idle is True. No
+    target appears twice in a row, including across a block boundary: if a block would
+    start with the target that ended the previous one, that block is reshuffled. If
+    nTrials is not a multiple of the block length, the last block is cut short.
 
     Parameters
     ----------
@@ -48,16 +52,18 @@ class TrialSchedule:
     seed : int or None
         RNG seed. If None, one is drawn and kept in the "seed" attribute so the
         order can be rebuilt.
+    idle : bool
+        Add an idle trial (IDLE_TARGET) to every block.
 
     Attributes
     ----------
     seed : int
         Seed actually used.
     targets : list of int
-        Target (1-based) of each trial, in order.
+        Target (1-based, or IDLE_TARGET) of each trial, in order.
     """
 
-    def __init__(self, nTrials: int, nTargets: int, seed: int | None = None) -> None:
+    def __init__(self, nTrials: int, nTargets: int, seed: int | None = None, idle: bool = False) -> None:
         if nTargets < 2:
             raise ValueError("nTargets must be >= 2 to avoid back-to-back repeats.")
         if nTrials <= 0:
@@ -70,7 +76,7 @@ class TrialSchedule:
         rng = random.Random(self.seed)
         targets: list[int] = []
         while len(targets) < nTrials:
-            block = list(range(1, nTargets + 1))
+            block = list(range(1, nTargets + 1)) + ([IDLE_TARGET] if idle else [])
             rng.shuffle(block)
             while targets and block[0] == targets[-1]:
                 rng.shuffle(block)

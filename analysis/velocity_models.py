@@ -117,8 +117,8 @@ def main() -> None:
     name = f"{meta['subject']}_{meta['stamp']}"
     env = compute_envelopes(args.aligned, args.drop_channels, win_s=0.2, causal=True)
     Fenv = env.rms / running_level(env, 30.0)[:, None]  # non-negative, relative amplitude kept
-    logF = np.log(Fenv)
-    logF = (logF - logF.mean()) / logF.std()  # ONE mean and ONE std over all channels
+    logF = np.log(np.maximum(Fenv, 1e-9))  # clamped as the live features do
+    # ONE mean and ONE std over all channels, from the training blocks of each fold (below)
     Fhist = stack_history(Fenv, HISTORY)
     Lhist = stack_history(logF, HISTORY)
 
@@ -162,7 +162,10 @@ def main() -> None:
         Ytrue[te] = Y[te]
         Yscript[te] = Ys_script[bestScript][te]
 
-        Xf = channel_normalized(X, tr) if args.channel_norm else X
+        Xf = channel_normalized(X, tr) if args.channel_norm else dict(X)
+        if not args.channel_norm:  # standardize the MLP's log inputs with this fold's training rows only
+            mu, sd = X["mlp"][tr].mean(), X["mlp"][tr].std()
+            Xf["mlp"] = (X["mlp"] - mu) / sd
         Yhat["ridge"][te] = ridge(Xf["ridge"][tr], Y[tr], blocks[tr]).predict(Xf["ridge"][te])
         Yhat["ridge+history"][te] = ridge(Xf["ridge+history"][tr], Y[tr], blocks[tr]).predict(Xf["ridge+history"][te])
         for k in args.nmf_k:
