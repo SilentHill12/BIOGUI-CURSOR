@@ -61,6 +61,7 @@ class CenterOutWidget(QWidget):
     """
 
     widgetClosed = Signal()
+    tuneRequested = Signal(str, int)  # live tuning key: setting name, +1 / -1
 
     def __init__(self, config: dict, targetPositions: dict) -> None:
         super().__init__()
@@ -209,9 +210,16 @@ class CenterOutWidget(QWidget):
 
     # ---------- Window ----------
 
+    # Live tuning keys (closed loop): (setting, step direction)
+    TUNING_KEYS = {Qt.Key_Up: ("gain", 1), Qt.Key_Down: ("gain", -1),
+                   Qt.Key_BracketRight: ("kalmanTau_s", 1), Qt.Key_BracketLeft: ("kalmanTau_s", -1),
+                   Qt.Key_PageUp: ("kalmanProcessScale", 1), Qt.Key_PageDown: ("kalmanProcessScale", -1)}
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key_Escape:
             self.close()
+        elif event.key() in self.TUNING_KEYS:
+            self.tuneRequested.emit(*self.TUNING_KEYS[event.key()])
         else:
             super().keyPressEvent(event)
 

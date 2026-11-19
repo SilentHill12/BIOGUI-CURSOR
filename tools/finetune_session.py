@@ -251,6 +251,53 @@ def finetuneVelocity(args, ck, folder, aligned, nTargets, device):
     return model, stats, env, nTrials, epochs, check
 
 
+def sessionFolder(name: str) -> Path:
+    """'subject0_2026-11-08_16-16-10' (a decoder file's trained_on.sessions) -> sessions/subject0/2026-11-08_16-16-10."""
+    return REPO / "sessions" / name[:-20] / name[-19:]
+
+
+def setConfigChecked(configPath: str, modelPath: str) -> None:
+    """setConfigModel, then load the config and its decoder; restore the old path if either fails."""
+    from biogui.modules.center_out.config import loadCenterOutConfig
+    from biogui.modules.center_out.decoder import loadDecoder
+
+    old = setConfigModel(configPath, modelPath)
+    cfg, err = loadCenterOutConfig(configPath)
+    try:
+        if err:
+            raise ValueError(err)
+        path = cfg["decoder"]["path"]
+        loadDecoder(path if os.path.isabs(path) else str(REPO / path))
+    except ValueError as e:
+        setConfigModel(configPath, old)
+        sys.exit(f"{configPath} with {modelPath} does not load ({e}); restored {old}")
+
+
+def recalibrateOther(kind: str, base: str, cnn: str, folder: str, stamp: str) -> str:
+    """
+    Recalibrate a non-CNN decoder on the calibration; returns the new file (relative to the repository).
+    latent_kalman: Kalman filter on the fine-tuned CNN's hidden layer (tools/train_latent_kalman.py).
+    linear / kalman: the decoder retrained on its own training sessions plus the calibration, with its
+    own choices (ridge features, Kalman memory), no cross-validation (tools/train_linear_decoders.py).
+    """
+    if kind == "latent_kalman":
+        out = (REPO / cnn).with_name(Path(cnn).stem + "_lkf.pt")
+        run([sys.executable, str(REPO / "tools" / "train_latent_kalman.py"), str(REPO / cnn), folder, "--out", str(out)])
+        return out.relative_to(REPO).as_posix()
+    bundle = json.loads((REPO / base if not os.path.isabs(base) else Path(base)).read_text(encoding="utf-8"))
+    t = bundle["trained_on"]
+    folders = [sessionFolder(n) for n in t["sessions"]]
+    if Path(folder).resolve() not in [f.resolve() for f in folders]:
+        folders.append(Path(folder))
+    name = f"{Path(folder).parent.name}_{stamp}"
+    feat = "log" if bundle["features"].get("log_inputs") else "lin"
+    cmd = [sys.executable, str(REPO / "tools" / "train_linear_decoders.py"), *map(str, folders), "--name", name,
+           "--no-cv", "--drop-channels", *map(str, t.get("drop_channels", [2, 6, 7]))]
+    cmd += ["--ridge-features", feat] if kind == "linear" else ["--tau", str(bundle.get("tau_s", 0.1))]
+    run(cmd)
+    return (Path("decoders") / f"{kind}_{name}.json").as_posix()
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("session", help="calibration cursor_session_<stamp>.json, or its kept folder sessions/<subject>/<stamp>")
@@ -261,6 +308,10 @@ def main() -> None:
     p.add_argument("--out", help="output checkpoint (default models/<model>_ft_<stamp>.pt)")
     p.add_argument("--epochs", type=int, help="fine-tuning epochs on all blocks (default 300 / number of blocks)")
     p.add_argument("--no-check", action="store_true", help="skip the block-by-block check")
+    p.add_argument("--also", nargs=3, action="append", default=[], metavar=("KIND", "FROM", "CONFIG"),
+                   help="also recalibrate another decoder on the calibration and point CONFIG at it: KIND latent_kalman "
+                        "(Kalman filter on the fine-tuned CNN, FROM ignored), or linear / kalman (retrained on the FROM "
+                        "decoder file's sessions plus the calibration); repeatable")
     args = p.parse_args()
     if not args.config and not args.no_config:
         p.error("give --config to update, or --no-config")
@@ -306,6 +357,11 @@ def main() -> None:
         path = cfg["decoder"]["path"]
         loadDecoder(path if os.path.isabs(path) else str(REPO / path))
         print(f"{args.config}: decoder {old} -> {rel}")
+
+    for kind, base, config in args.also:
+        new = recalibrateOther(kind, base, rel, folder, stamp)
+        setConfigChecked(config, new)
+        print(f"also saved {new} ({kind}) -> {config}", flush=True)
 
 
 if __name__ == "__main__":

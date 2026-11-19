@@ -93,6 +93,14 @@ class DecodedSource(CursorSource):
         keep = max(speed - self._deadZone, 0.0) / speed if speed > 0 else 0.0
         self._vx, self._vy = self._gain * keep * mx, self._gain * keep * my
 
+    @property
+    def gain(self) -> float:
+        return self._gain
+
+    def setGain(self, gain: float) -> None:
+        """Change the gain while running (applies from the next decoded velocity)."""
+        self._gain = float(gain)
+
     def setLive(self, live: bool) -> None:
         self.live = live
 
