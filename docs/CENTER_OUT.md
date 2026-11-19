@@ -140,6 +140,13 @@ through causal features and a decoder, the decoded velocity moves the cursor, an
 | cursor | `DecodedSource` in `sources.py` | integrates velocity at the display rate; `gain`, `deadZone` and `smoothing` in the config |
 | task | `closed_loop.py` | same phases and trigger codes as open loop; `holdTolerance` and `reachTimeout_ms` in the config |
 
+**Live tuning.** During a closed-loop run, the panel's "Live tuning" box (or keys in the task window) steps the gain
+(↑ ↓, ×1.1), and for Kalman filter decoders the filter's memory τ ([ ], ×1.25) and process-noise scale
+(Page Up / Down, ×1.5; larger follows the EMG more, smaller is steadier). Each change is logged with its time and trial
+in the session file's `"tuning"`. The starting values come from the config: `decoder.gain`, and optionally
+`decoder.kalmanTau_s` and `decoder.kalmanProcessScale` (Kalman decoders only); the session file records them under
+`decoder.dynamics`. Changes are not written back to the config: copy the values you settle on into it.
+
 **Config vs decoder settings.** Gain, dead zone and smoothing can be changed in the config at any time. Window length
 and history are part of the decoder file, because they must match training.
 
@@ -213,6 +220,15 @@ For another subject, copy the file and change these three. A calibration stopped
 and the task will not start while a fine-tune is still running. If it fails, the panel says so and the closed-loop
 config is left as it was.
 
+**Recalibrating the other decoders at the same time:** an optional `"decoders"` list in `"finetune"` recalibrates more
+decoders on the same calibration, after the CNN fine-tune, and points each one's closed-loop config at its new file:
+`{"kind": "latent_kalman", "closedLoopConfig": ...}` (Kalman filter on the fine-tuned CNN's hidden layer), and
+`{"kind": "linear" | "kalman", "from": "decoders/<file>.json", "closedLoopConfig": ...}` (retrained on that file's sessions
+plus the calibration, with its own choices). `configs/center_out_8_calibration_subject0_all_decoders.json` does all
+three for subject0 (about a minute in all); then load whichever closed-loop config you want to run:
+`center_out_8_closed_loop_{clench,latent_kalman,linear,kalman}_subject0.json`. By hand:
+`tools/finetune_session.py ... --also latent_kalman - <config> --also linear decoders/linear_subject0.json <config>`.
+
 The same, by hand (what the panel runs):
 
 ```bash
@@ -250,6 +266,31 @@ python tools/fake_gapwatch.py sessions/subject0/2026-10-29_14-51-18
 decoder is the simplest way to switch. It can be a JSON decoder or a CNN checkpoint (`.pt`) from
 `analysis/decoder_quickstart.py --save-model`; PyTorch is only needed for a CNN. Example:
 `configs/center_out_closed_loop_replay_cnn_subject0.json`.
+
+**Linear and Kalman filter decoders:** `tools/train_linear_decoders.py` trains both on kept open-loop sessions (live
+features, per-session label lag), prints leave-one-block-out and leave-one-session-out scores, and writes
+`decoders/linear_<name>.json` (ridge, `"kind": "linear"`) and `decoders/kalman_<name>.json` (`"kind": "kalman"`,
+`KalmanDecoder` in `decoder.py`, fitted by `analysis/kalman.py`). Neither needs PyTorch, and neither detects clenches,
+so the clench phase runs but no clicks are made. For subject0:
+
+```bash
+python tools/train_linear_decoders.py sessions/subject0/2026-11-08_16-16-10 sessions/subject0/2026-11-08_16-35-47 sessions/subject0/2026-11-17_15-08-37 sessions/subject0/2026-11-17_16-07-15 sessions/subject0/2026-11-18_18-22-47 sessions/subject0/2026-11-18_18-56-20 --name subject0
+```
+
+then load `configs/center_out_8_closed_loop_linear_subject0.json` or `..._kalman_subject0.json` (same task as the
+8-target CNN config). For a new day, record a calibration, keep it, and run the command again with it added.
+
+**Latent Kalman decoder:** a Kalman filter that observes a CNN's last hidden layer (32 values per window) instead of the
+EMG; the CNN is unchanged and still gives the clench clicks (`LatentKalmanDecoder` in `decoder.py`). After the usual
+calibration and fine-tune, fit the filter on that calibration (a few seconds; it prints the filter next to the CNN on
+held-out blocks):
+
+```bash
+python tools/train_latent_kalman.py models/<fine-tuned clench CNN>.pt sessions/subject0/<calibration stamp>
+```
+
+It writes `models/<same name>_lkf.pt`; point `decoder.path` at it (`configs/center_out_8_closed_loop_latent_kalman_subject0.json`
+expects the 2026-11-18 18:56 fine-tune). `analysis/latent_kalman.py` compares ways of training such featurizers.
 
 **CPU and GPU:** on this PC, training uses the GPU automatically, given a CUDA build of PyTorch (`BioGuiGAP_cursor` has
 one: `pip install torch==2.15.0+cu132 --index-url https://download.pytorch.org/whl/cu132`). Live decoding runs on the

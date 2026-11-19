@@ -42,6 +42,7 @@ from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QFileDialog,
+    QGridLayout,
     QGroupBox,
     QLabel,
     QMessageBox,
@@ -102,6 +103,25 @@ class _CenterOutConfigWidget(QWidget):
         boxLayout.addWidget(self.pathLabel)
         boxLayout.addWidget(self.summaryLabel)
         boxLayout.addWidget(self.statusLabel)
+
+        # Live tuning of the running closed loop (also: arrow keys, [ ], Page Up / Down in the task window)
+        self.tuningBox = QGroupBox("Live tuning (closed loop)", self.groupBox)
+        grid = QGridLayout(self.tuningBox)
+        self.tuningLabels: dict[str, QLabel] = {}
+        for row, (name, label) in enumerate((("gain", "Gain (↑ ↓)"), ("kalmanTau_s", "Kalman memory τ, s ([ ])"),
+                                             ("kalmanProcessScale", "Kalman process scale (PgUp PgDn)"))):
+            minus, plus, value = QPushButton("−"), QPushButton("+"), QLabel("—")
+            for b in (minus, plus):
+                b.setFixedWidth(32)
+            minus.clicked.connect(lambda _=False, n=name: controller.tune(n, -1))
+            plus.clicked.connect(lambda _=False, n=name: controller.tune(n, 1))
+            grid.addWidget(QLabel(label), row, 0)
+            grid.addWidget(minus, row, 1)
+            grid.addWidget(value, row, 2)
+            grid.addWidget(plus, row, 3)
+            self.tuningLabels[name] = value
+        self.tuningBox.setEnabled(False)
+        boxLayout.addWidget(self.tuningBox)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.groupBox)
@@ -130,6 +150,13 @@ class _CenterOutConfigWidget(QWidget):
 
     def setStatus(self, text: str) -> None:
         self.statusLabel.setText(text)
+
+    def showTuning(self, values: dict | None) -> None:
+        """Current live-tuning values ({setting: value or None}), or None when no closed loop runs."""
+        self.tuningBox.setEnabled(values is not None)
+        for name, label in self.tuningLabels.items():
+            v = (values or {}).get(name)
+            label.setText("—" if v is None else f"{v:.3g}")
 
     def setEnabledChecked(self, checked: bool) -> None:
         """Tick or untick the box from code, with the same effect as clicking it."""
@@ -176,6 +203,10 @@ class _CenterOutConfigWidget(QWidget):
             self._controller.armTriggers()
         else:
             self._controller.stopTask("module disabled")
+
+
+# Live tuning: (factor per step, lowest, highest)
+TUNING_STEPS = {"gain": (1.1, 0.1, 10.0), "kalmanTau_s": (1.25, 0.01, 5.0), "kalmanProcessScale": (1.5, 0.01, 100.0)}
 
 
 class CenterOutController(QObject):
@@ -350,6 +381,8 @@ class CenterOutController(QObject):
 
         self._widget = CenterOutWidget(config, stateMachine.targetPositions)
         self._widget.widgetClosed.connect(self._onWidgetClosed)
+        self._widget.tuneRequested.connect(self.tune)
+        self._confWidget.showTuning(self.tuningValues())
         self._showWidget(config)
 
         self._runner.start()
@@ -377,6 +410,14 @@ class CenterOutController(QObject):
         self._emgController.rawSignalsReady.connect(self._onRawSignals)
         extra["decoder"] = {"file": decoderFile(config), "kind": bundle["kind"], "channels": bundle["channels"],
                             "features": self._liveFeatures.spec, "trained_on": bundle.get("trained_on")}
+        if hasattr(self._decoder, "setDynamics"):
+            d = config["decoder"]
+            self._decoder.setDynamics(d.get("kalmanTau_s"), d.get("kalmanProcessScale"), self._liveFeatures.spec["step_s"])
+            extra["decoder"]["dynamics"] = dict(self._decoder.dynamics)
+        elif {"kalmanTau_s", "kalmanProcessScale"} & set(config["decoder"]):
+            QMessageBox.critical(self._confWidget, "Invalid decoder settings",
+                                 "kalmanTau_s / kalmanProcessScale are for Kalman filter decoders only.")
+            return False
         self._clicker = None
         if self._decoder.clickSettings is not None:
             # Clench decoder: the click settings saved with the model, unless the config overrides them
@@ -400,6 +441,33 @@ class CenterOutController(QObject):
             self._emgController.rawSignalsReady.disconnect(self._onRawSignals)
         self._emgController = self._decoder = self._liveFeatures = self._source = None
         self._clicker = None
+        self._confWidget.showTuning(None)
+
+    def tuningValues(self) -> dict | None:
+        """The live-tunable settings of the running closed loop, or None."""
+        if self._source is None or not hasattr(self._source, "setGain"):
+            return None
+        dyn = getattr(self._decoder, "dynamics", None) or {}
+        return {"gain": self._source.gain, "kalmanTau_s": dyn.get("tau_s"),
+                "kalmanProcessScale": dyn.get("processScale")}
+
+    def tune(self, name: str, direction: int) -> None:
+        """One step up (+1) or down (-1) of a live setting; logged in the session file."""
+        values = self.tuningValues()
+        if values is None or values.get(name) is None:
+            return
+        factor, lo, hi = TUNING_STEPS[name]
+        value = min(max(values[name] * factor ** direction, lo), hi)
+        if name == "gain":
+            self._source.setGain(value)
+        elif name == "kalmanTau_s":
+            self._decoder.setDynamics(tau_s=value, dt=self._liveFeatures.spec["step_s"])
+        else:
+            self._decoder.setDynamics(processScale=value, dt=self._liveFeatures.spec["step_s"])
+        if self._logger is not None:
+            self._logger.logTuning(time.perf_counter(), time.time() * 1000, name, value)
+        self._confWidget.showTuning(self.tuningValues())
+        _logger.info("Live tuning: %s = %.4g", name, value)
 
     def _onRawSignals(self, signals: list) -> None:
         """Each packet: features, then decoded velocity for the cursor."""
@@ -503,8 +571,11 @@ class CenterOutController(QObject):
 
     def finetuneCommand(self, jsonPath: str, settings: dict) -> list[str]:
         """Arguments for tools/finetune_session.py (run with this Python, from the repository folder)."""
-        return [str(REPO_DIR / "tools" / "finetune_session.py"), jsonPath, "--subject", settings["subject"],
-                "--from", settings["from"], "--config", settings["closedLoopConfig"]]
+        cmd = [str(REPO_DIR / "tools" / "finetune_session.py"), jsonPath, "--subject", settings["subject"],
+               "--from", settings["from"], "--config", settings["closedLoopConfig"]]
+        for d in settings.get("decoders", []):  # more decoders recalibrated on the same calibration
+            cmd += ["--also", d["kind"], d.get("from", "-"), d["closedLoopConfig"]]
+        return cmd
 
     def startFinetune(self, jsonPath: str, settings: dict) -> None:
         """Run the fine-tuning of a finished calibration in a separate process."""
@@ -559,6 +630,9 @@ class CenterOutController(QObject):
         clicks = [ln.strip()[len("clicks "):] for ln in lines if ln.strip().startswith("clicks ") and "/min" in ln]
         if clicks:  # clench models only
             status.append("Clicks (clenches clicked, false/min): " + "; ".join(" ".join(c.split()) for c in clicks))
+        also = [ln[len("also saved "):] for ln in lines if ln.startswith("also saved ")]
+        if also:
+            status.append("Also recalibrated: " + "; ".join(also))
         status.append(f"Loaded {Path(path).name}: ready for the closed loop." if loaded
                       else f"Could not load {path}.")
         self._confWidget.setStatus("\n".join(status))

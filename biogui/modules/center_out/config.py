@@ -42,7 +42,11 @@ Optional keys:
     "gain": multiplies decoded velocity, "deadZone": speeds below it count as zero,
     "smoothing": moving average over this many decoder outputs, and for a clench
     decoder (analysis/clench_detect.py --save-model) optionally "clickThreshold" and
-    "clickHold_ms", which override the click settings saved with the model};
+    "clickHold_ms", which override the click settings saved with the model; for Kalman
+    filter decoders ("kalman", "latent_kalman"), optionally "kalmanTau_s", the memory of the
+    filter's dynamics (A = exp(-step / tau) I), and "kalmanProcessScale", a factor on its
+    process noise W (larger: follows the EMG more, smaller: steadier); both can also be
+    changed during the run from the panel};
   - "holdTolerance": how close counts as on the target or centre (workspace units);
   - "reachTimeout_ms": time allowed for the reach, and separately for the return.
   In closed loop, phases_ms.moveOut and moveBack are unused; the cursor ends those
@@ -52,7 +56,12 @@ Optional keys:
   to the end and streaming then stops, BIOGUI runs tools/finetune_session.py in the
   background: {"subject": folder name in sessions/, "from": CNN checkpoint (.pt) to
   fine-tune, "closedLoopConfig": closed-loop config to point at the new model and load
-  when done}. Paths relative to the repository folder.
+  when done}. Paths relative to the repository folder. Optional "decoders": more decoders to
+  recalibrate on the same calibration, each {"kind": "latent_kalman" (a Kalman filter on the
+  fine-tuned CNN's hidden layer, tools/train_latent_kalman.py) or "linear" / "kalman"
+  (retrained on the "from" decoder file's sessions plus the calibration,
+  tools/train_linear_decoders.py), "from": that decoder file (.json; not for latent_kalman),
+  "closedLoopConfig": its closed-loop config, pointed at the new file}.
 
 "targetSize" and "cursorSize" are radii. Pure Python, no Qt.
 
@@ -108,8 +117,10 @@ _PURSUIT_OPTIONAL = {"instruction": "", "frameRate_hz": 60, "screen": None, "ful
                      "stayOnTop": True, "minDistance": 0.3}
 PURSUIT_PHASE_KEYS = ("holdTarget", CLENCH_KEY)
 FINETUNE_KEYS = {"subject", "from", "closedLoopConfig"}
+FINETUNE_DECODER_KINDS = {"latent_kalman", "linear", "kalman"}
 DECODER_KEYS = {"path", "gain", "deadZone", "smoothing"}
 DECODER_CLICK_KEYS = {"clickThreshold", "clickHold_ms"}
+DECODER_KALMAN_KEYS = {"kalmanTau_s", "kalmanProcessScale"}
 MIN_DECODED_START_MS = 10000
 
 
@@ -199,16 +210,35 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
             return None, f"'{key}' is for the closed loop (\"source\": \"decoded\") and must be null here."
     ft = out["finetune"]
     if ft is not None:
-        if not isinstance(ft, dict) or set(ft) != FINETUNE_KEYS:
-            return None, "'finetune' needs exactly: " + ", ".join(sorted(FINETUNE_KEYS)) + "."
-        if not all(isinstance(v, str) and v for v in ft.values()):
+        if not isinstance(ft, dict) or set(ft) - {"decoders"} != FINETUNE_KEYS:
+            return None, ("'finetune' needs exactly: " + ", ".join(sorted(FINETUNE_KEYS))
+                          + " (and optionally 'decoders').")
+        if not all(isinstance(ft[k], str) and ft[k] for k in FINETUNE_KEYS):
             return None, "'finetune' values must be non-empty strings."
+        err = _validateFinetuneDecoders(ft.get("decoders", []))
+        if err:
+            return None, err
         if not re.fullmatch(r"[A-Za-z0-9_-]+", ft["subject"]):
             return None, "'finetune.subject' may only contain letters, digits, '_' and '-'."
         if not ft["from"].endswith(".pt"):
             return None, "'finetune.from' must be a CNN checkpoint (.pt)."
 
     return out, ""
+
+
+def _validateFinetuneDecoders(decoders) -> str:
+    """'' if finetune.decoders is valid, else the reason."""
+    if not isinstance(decoders, list):
+        return "'finetune.decoders' must be a list."
+    for d in decoders:
+        if not isinstance(d, dict) or "kind" not in d or d["kind"] not in FINETUNE_DECODER_KINDS:
+            return "each of 'finetune.decoders' needs a 'kind': " + ", ".join(sorted(FINETUNE_DECODER_KINDS)) + "."
+        keys = {"kind", "closedLoopConfig"} | ({"from"} if d["kind"] != "latent_kalman" else set())
+        if set(d) != keys or not all(isinstance(v, str) and v for v in d.values()):
+            return f"'finetune.decoders' entry {d['kind']!r} needs exactly: " + ", ".join(sorted(keys)) + " (strings)."
+        if d["kind"] != "latent_kalman" and not d["from"].endswith(".json"):
+            return f"'finetune.decoders' entry {d['kind']!r}: 'from' must be a decoder file (.json)."
+    return ""
 
 
 def _validateClosedLoop(out: dict) -> tuple[dict | None, str]:
@@ -220,9 +250,9 @@ def _validateClosedLoop(out: dict) -> tuple[dict | None, str]:
     if out["start_ms"] < MIN_DECODED_START_MS:
         return None, f"Closed loop needs 'start_ms' >= {MIN_DECODED_START_MS}, to calibrate the decoder."
     d = out["decoder"]
-    if not isinstance(d, dict) or not DECODER_KEYS <= set(d) or set(d) - DECODER_KEYS - DECODER_CLICK_KEYS:
+    if not isinstance(d, dict) or not DECODER_KEYS <= set(d) or set(d) - DECODER_KEYS - DECODER_CLICK_KEYS - DECODER_KALMAN_KEYS:
         return None, ("Closed loop needs 'decoder' with: path, gain, deadZone, smoothing, and optionally "
-                      "clickThreshold, clickHold_ms.")
+                      "clickThreshold, clickHold_ms, kalmanTau_s, kalmanProcessScale.")
     if not isinstance(d["path"], str) or not d["path"]:
         return None, "'decoder.path' must be a file path."
     if not _isNumber(d["gain"]) or d["gain"] <= 0:
@@ -235,6 +265,10 @@ def _validateClosedLoop(out: dict) -> tuple[dict | None, str]:
         return None, "'decoder.clickThreshold' must be a number between 0 and 1."
     if "clickHold_ms" in d and (not _isNumber(d["clickHold_ms"]) or d["clickHold_ms"] < 0):
         return None, "'decoder.clickHold_ms' must be a non-negative number (milliseconds)."
+    if "kalmanTau_s" in d and (not _isNumber(d["kalmanTau_s"]) or not 0.01 <= d["kalmanTau_s"] <= 5):
+        return None, "'decoder.kalmanTau_s' must be a number of seconds between 0.01 and 5."
+    if "kalmanProcessScale" in d and (not _isNumber(d["kalmanProcessScale"]) or not 0.01 <= d["kalmanProcessScale"] <= 100):
+        return None, "'decoder.kalmanProcessScale' must be a number between 0.01 and 100."
     return out, ""
 
 

@@ -13,6 +13,13 @@ settings it was trained with (see live_features.py):
     "trained_on": {...}          # free-form, copied into the session file
 }
 
+"kind": "kalman" files (a Kalman filter, see KalmanDecoder) hold "A", "W", "C", "d", "Q",
+"P0", "readout" and "clip" instead of "coef" and "intercept"; tools/train_linear_decoders.py
+writes both kinds.
+
+A CNN checkpoint with a "kalman" entry (tools/train_latent_kalman.py) loads as LatentKalmanDecoder:
+the CNN's last hidden layer is the observation of a Kalman filter that gives the velocity.
+
 To add a model: write a Decoder subclass and add it to DECODER_KINDS. The rest of the
 closed loop only calls predict(). A CNN checkpoint (.pt, from
 analysis/decoder_quickstart.py --save-model) can be used directly as a decoder path.
@@ -50,6 +57,9 @@ class Decoder(ABC):
     @abstractmethod
     def predict(self, x: np.ndarray) -> tuple[float, float]:
         """Cursor velocity (workspace units per second) from one feature vector."""
+
+    def reset(self) -> None:
+        """Forget any state carried between windows (decoders with memory)."""
 
 
 class LinearDecoder(Decoder):
@@ -128,7 +138,138 @@ class CnnDecoder(Decoder):
         return float(v[0]), float(v[1])
 
 
-DECODER_KINDS = {"linear": LinearDecoder}
+class _KalmanFilter:
+    """
+    s_k = A s_{k-1} + w (W);  z_k = C s_k + d + q (Q);  velocity = readout @ s. The entries listed
+    in "clip" are kept >= 0 after each update. Starts from s = 0 with covariance P0.
+    """
+
+    def __init__(self, params: dict) -> None:
+        f = lambda k: np.asarray(params[k], dtype=np.float64)  # noqa: E731
+        self.A, self.W, self.C, self.d, self.Q, self.P0, self.readout = (
+            f(k) for k in ("A", "W", "C", "d", "Q", "P0", "readout"))
+        self.clip = list(params.get("clip", []))
+        self._A0, self._W0 = self.A.copy(), self.W.copy()
+        self.tau_s: float | None = params.get("tau_s")
+        self.processScale = 1.0
+        m, n = self.A.shape[0], self.C.shape[0]
+        if (self.A.shape != (m, m) or self.W.shape != (m, m) or self.P0.shape != (m, m) or self.C.shape != (n, m)
+                or self.d.shape != (n,) or self.Q.shape != (n, n) or self.readout.shape != (2, m)):
+            raise ValueError("inconsistent Kalman matrices")
+        self.reset()
+
+    def reset(self) -> None:
+        self.s = np.zeros(self.A.shape[0])
+        self.P = self.P0.copy()
+
+    def setDynamics(self, tau_s: float | None = None, processScale: float | None = None, dt: float = 0.05) -> None:
+        """
+        Change the dynamics while running. tau_s: memory, A = exp(-dt / tau_s) I and W = (1 - a^2) P0 (the
+        velocity spread stays that of training, as analysis/kalman.fit_kalman sets it); processScale: a factor
+        on W. None keeps the current value. The state and its covariance carry on.
+        """
+        if tau_s is not None:
+            a = float(np.exp(-dt / tau_s))
+            self._A0 = a * np.eye(len(self._A0))
+            self._W0 = (1 - a * a) * self.P0
+            self.tau_s = float(tau_s)
+        if processScale is not None:
+            self.processScale = float(processScale)
+        self.A = self._A0
+        self.W = self.processScale * self._W0 + 1e-12 * np.eye(len(self._W0))
+
+    def step(self, z: np.ndarray) -> tuple[float, float]:
+        s = self.A @ self.s
+        P = self.A @ self.P @ self.A.T + self.W
+        S = self.C @ P @ self.C.T + self.Q
+        K = np.linalg.solve((S + S.T) / 2, self.C @ P).T
+        s = s + K @ (np.asarray(z, dtype=np.float64) - self.C @ s - self.d)
+        self.P = (np.eye(len(s)) - K @ self.C) @ P
+        if self.clip:
+            s[self.clip] = np.maximum(s[self.clip], 0.0)
+        self.s = s
+        v = self.readout @ s
+        return float(v[0]), float(v[1])
+
+
+class KalmanDecoder(Decoder):
+    """
+    Kalman filter on the feature vector (fitted by analysis/kalman.py, file written by
+    tools/train_linear_decoders.py). The state is the velocity split into positive and negative
+    parts (see analysis/kalman.py). The filter runs on through the session: its memory is short
+    (tau_s, ~0.1-0.2 s), so it forgets between trials without a reset.
+    """
+
+    kind = "kalman"
+
+    def __init__(self, bundle: dict) -> None:
+        self.filter = _KalmanFilter(bundle)
+
+    def __getattr__(self, name):  # A, C, s, P, ... of the filter, as before the refactor
+        if name == "filter":
+            raise AttributeError(name)
+        return getattr(self.filter, name)
+
+    @property
+    def inputSize(self) -> int:
+        return self.filter.C.shape[0]
+
+    def reset(self) -> None:
+        self.filter.reset()
+
+    def setDynamics(self, tau_s=None, processScale=None, dt=0.05) -> None:
+        self.filter.setDynamics(tau_s, processScale, dt)
+
+    @property
+    def dynamics(self) -> dict:
+        return {"tau_s": self.filter.tau_s, "processScale": self.filter.processScale}
+
+    def predict(self, x: np.ndarray) -> tuple[float, float]:
+        return self.filter.step(x)
+
+
+class LatentKalmanDecoder(CnnDecoder):
+    """
+    A CNN (or clench CNN) checkpoint with a "kalman" entry (tools/train_latent_kalman.py): the CNN's
+    trunk turns the feature windows into its last hidden layer h (as CnnDecoder does before its output
+    layer), and a Kalman filter observing h gives the velocity. The clench probability still comes from
+    the CNN's own output layer, so clicks work as with the CNN.
+    """
+
+    kind = "latent_kalman"
+
+    def __init__(self, checkpoint: dict) -> None:
+        super().__init__(checkpoint)
+        self.filter = _KalmanFilter(checkpoint["kalman"])
+        if self.filter.C.shape[0] != self.model.config["nHidden"]:
+            raise ValueError(f"the Kalman filter observes {self.filter.C.shape[0]} values, the CNN's hidden layer has "
+                             f"{self.model.config['nHidden']}")
+
+    def reset(self) -> None:
+        self.filter.reset()
+
+    def setDynamics(self, tau_s=None, processScale=None, dt=0.05) -> None:
+        self.filter.setDynamics(tau_s, processScale, dt)
+
+    @property
+    def dynamics(self) -> dict:
+        return {"tau_s": self.filter.tau_s, "processScale": self.filter.processScale}
+
+    def predict(self, x: np.ndarray) -> tuple[float, float]:
+        self._buffer.append((x - self._mu) / self._sd)
+        seq = self._torch.from_numpy(np.array(self._buffer, dtype=np.float32).T[None])  # (1, C, T)
+        with self._torch.no_grad():
+            h = self.model.inp(seq)
+            for blk in self.model.blocks:
+                h = h + blk(h)
+            out = self.model.out(h)[0, :, -1].numpy()
+            h = h[0, :, -1].numpy()
+        if self.clickSettings is not None:
+            self.clench = float(1 / (1 + np.exp(-out[2])))
+        return self.filter.step(h)
+
+
+DECODER_KINDS = {"linear": LinearDecoder, "kalman": KalmanDecoder}
 
 
 def _loadCheckpoint(filePath: str) -> tuple[Decoder, LiveFeatures, dict]:
@@ -146,12 +287,12 @@ def _loadCheckpoint(filePath: str) -> tuple[Decoder, LiveFeatures, dict]:
                 "ratios": f.get("ratios", False), "level_input": f.get("level_input", False),
                 "bands": f.get("bands", []), "td_features": f.get("td_features", [])}
         features = LiveFeatures(f["channels"], spec)
-        decoder = CnnDecoder(checkpoint)
+        decoder = LatentKalmanDecoder(checkpoint) if "kalman" in checkpoint else CnnDecoder(checkpoint)
     except (ImportError, OSError, RuntimeError, KeyError, TypeError, pickle.UnpicklingError) as e:
         raise ValueError(f"could not load CNN checkpoint {filePath}: {e!r}") from e
     if decoder.inputSize != features.inputSize:
         raise ValueError(f"the CNN takes {decoder.inputSize} channels but its features give {features.inputSize}")
-    bundle = {"kind": CnnDecoder.kind, "channels": f["channels"], "trained_on": checkpoint.get("training"),
+    bundle = {"kind": decoder.kind, "channels": f["channels"], "trained_on": checkpoint.get("training"),
               "clench": checkpoint.get("clench")}
     return decoder, features, bundle
 
