@@ -15,6 +15,9 @@ With a clench decoder (analysis/clench_detect.py --save-model), its clench proba
 also goes through a ClickDetector (click.py): the cursor freezes while a clench is
 detected, and each click is logged and flashed on screen.
 
+A "random_pursuit" config (pursuit.py) runs closed loop with a clench decoder: one target
+at a time at a random spot, reached, held, then selected with a click.
+
 A config with "finetune" is a calibration: once it has run to the end and streaming
 stops (the .bio is written by then), tools/finetune_session.py runs in a separate
 process. The panel shows its progress, and when it succeeds the closed-loop config it
@@ -54,6 +57,7 @@ from .click import DEFAULT_REARM_WINDOWS, ClickDetector
 from .closed_loop import ClosedLoopStateMachine
 from .config import loadCenterOutConfig
 from .decoder import loadDecoder
+from .pursuit import PURSUIT_TASK, PursuitSchedule, PursuitStateMachine
 from .runner import TaskRunner
 from .schedule import TrialSchedule
 from .session_log import SessionLogger, fileStamp, sidecarPaths
@@ -152,7 +156,10 @@ class _CenterOutConfigWidget(QWidget):
         self._config = config
         self._configPath = filePath
         self.pathLabel.setText(filePath)
-        if config["source"] == "decoded":
+        if config["task"] == PURSUIT_TASK:
+            self.summaryLabel.setText(f"{config['nTrials']} targets, random pursuit (closed loop), decoder "
+                                      f"{Path(config['decoder']['path']).name}")
+        elif config["source"] == "decoded":
             self.summaryLabel.setText(f"{config['nTrials']} trials, closed loop, decoder "
                                       f"{Path(config['decoder']['path']).name}")
         else:
@@ -206,6 +213,7 @@ class CenterOutController(QObject):
         self._source = None
         self._emgController = None
         self._clicker: ClickDetector | None = None  # clench decoders only
+        self._stateMachine = None  # the running task's state machine
 
         # Calibration, then fine-tuning
         self._pendingFinetune: tuple[str, dict] | None = None  # (session JSON, finetune settings)
@@ -317,9 +325,14 @@ class CenterOutController(QObject):
             return
         self._pendingFinetune = None
 
-        schedule = TrialSchedule(config["nTrials"], config["nTargets"], config["seed"], config["idleTrials"])
         closedLoop = config["source"] == "decoded"
-        stateMachine = (ClosedLoopStateMachine if closedLoop else TaskStateMachine)(config, schedule)
+        if config["task"] == PURSUIT_TASK:
+            schedule = PursuitSchedule(config["nTrials"], config["seed"])
+            stateMachine = PursuitStateMachine(config, schedule)
+        else:
+            schedule = TrialSchedule(config["nTrials"], config["nTargets"], config["seed"], config["idleTrials"])
+            stateMachine = (ClosedLoopStateMachine if closedLoop else TaskStateMachine)(config, schedule)
+        self._stateMachine = stateMachine
         source = makeSource(config, stateMachine)
         extra = {}
         if closedLoop and not self._startDecoding(config, source, extra):
@@ -374,6 +387,12 @@ class CenterOutController(QObject):
             self._clicker = ClickDetector(threshold, holdWindows, s.get("rearm_windows", DEFAULT_REARM_WINDOWS))
             extra["click"] = {"threshold": threshold, "hold_ms": hold_ms, "hold_windows": holdWindows,
                               "rearm_windows": self._clicker.rearmWindows}
+        elif config["task"] == PURSUIT_TASK:
+            QMessageBox.critical(self._confWidget, "Not a clench decoder",
+                                 "Random pursuit selects each target with a click: it needs a clench decoder "
+                                 "(analysis/clench_detect.py --save-model).")
+            self._stopDecoding()
+            return False
         return True
 
     def _stopDecoding(self) -> None:
@@ -407,6 +426,8 @@ class CenterOutController(QObject):
                                         velocity, (now - started) * 1000, clench, engaged, click)
                 if click:
                     self._logger.logClick(now, wall_ms, window.device_ts_us, clench)
+            if click and hasattr(self._stateMachine, "click"):
+                self._stateMachine.click()  # random pursuit: a click selects the held target
             if self._widget is not None and self._clicker is not None:
                 self._widget.setClench(engaged, self._clicker.clicks, click)
 
@@ -425,6 +446,7 @@ class CenterOutController(QObject):
             self._frameTimer.stop()
             self._runner.stop("completed")
             self._runner = None
+            self._stateMachine = None
             self._stopDecoding()
             finetune = self._confWidget.config.get("finetune")
             if finetune and self._logger is not None:
@@ -443,7 +465,8 @@ class CenterOutController(QObject):
             if self._runner is not None:
                 self._runner.stop(reason)
                 self._runner = None
-            self._stopDecoding()
+                self._stateMachine = None
+                self._stopDecoding()
             if self._widget is not None:
                 widget, self._widget = self._widget, None
                 widget.close()

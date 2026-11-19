@@ -197,6 +197,8 @@ training and fine-tuning, and no click scoring; their EMG stays as input context
 max_phase_drop=0.1)`). A window inside a gap repeats the previous window. `tools/check_channels.py` flags dead and
 duplicate channels against a model's; `tools/summarize_clicks.py` scores the clicks of a closed-loop run.
 
+**Random pursuit.** `"task": "random_pursuit"` (`biogui/modules/center_out/pursuit.py`, e.g. `configs/random_pursuit_subject0.json`) is closed loop only and needs a clench decoder. One target at a time appears at a random spot in the disc of `radius`, at least `minDistance` (default 0.3) from the cursor; reach it straight from wherever the cursor is (no return to the centre), hold it `phases_ms.holdTarget`, then on the CLENCH cue clench to select it, within `phases_ms.clench` (the longest wait for a click). Clicks before the cue do not count. Outcomes per target: `hit` (held and clicked), `no_click`, `timeout_reach` (`reachTimeout_ms` from the target's appearance). `nTrials` is the number of targets; `nTargets`, `idleTrials` and `finetune` do not apply. Each target's position is in the session file's `trials` and the frame log's `target_x/y`; its target number is 0 (trigger `trial*100 + phase`). Score a session with `python tools/score_pursuit.py <cursor_session_<stamp>.json or kept folder>`: hits, reach time, path efficiency, Fitts throughput, click time and false clicks per minute.
+
 **Daily calibration (fine-tuning).** A model from another day decodes poorly until it is calibrated on that day's EMG.
 Before a closed-loop run, with the headset on:
 

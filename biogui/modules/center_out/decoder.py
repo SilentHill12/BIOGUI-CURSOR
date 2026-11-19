@@ -143,7 +143,8 @@ def _loadCheckpoint(filePath: str) -> tuple[Decoder, LiveFeatures, dict]:
         spec = {"fs": f["fs"], "win_s": f["win_s"], "step_s": f["step_s"], "level_tau_s": f["running_level_tau_s"],
                 "log_inputs": f["log"], "highpass_hz": f.get("highpass_hz", 20.0), "lowpass_hz": f.get("lowpass_hz"),
                 "notch_hz": f.get("notch_hz", 60.0), "n_harmonics": f.get("n_harmonics", 8),
-                "ratios": f.get("ratios", False), "level_input": f.get("level_input", False)}
+                "ratios": f.get("ratios", False), "level_input": f.get("level_input", False),
+                "bands": f.get("bands", []), "td_features": f.get("td_features", [])}
         features = LiveFeatures(f["channels"], spec)
         decoder = CnnDecoder(checkpoint)
     except (ImportError, OSError, RuntimeError, KeyError, TypeError, pickle.UnpicklingError) as e:

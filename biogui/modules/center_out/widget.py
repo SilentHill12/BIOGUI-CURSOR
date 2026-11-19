@@ -155,10 +155,11 @@ class CenterOutWidget(QWidget):
                 p.setPen(QPen(TARGET_CLENCH, 5))
                 self._circle(p, state.target_x, state.target_y, targetR * 1.6)
 
-        # Centre marker
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(CENTER_REST if dim else CENTER, 2))
-        self._circle(p, 0.0, 0.0, cursorR * 1.6)
+        # Centre marker (center-out only: random pursuit has no fixed targets and no return)
+        if self._targetPositions:
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(CENTER_REST if dim else CENTER, 2))
+            self._circle(p, 0.0, 0.0, cursorR * 1.6)
 
         full = QRectF(self.rect())
         if kind == "start":
@@ -199,7 +200,9 @@ class CenterOutWidget(QWidget):
         rect = QRectF(self.rect()).adjusted(16, 16, -16, -16)
         counter = f"{self._lastTrial} / {self._nTrials}"
         if state is not None and state.hits is not None:
-            counter += f"   hits {state.hits}   returns {state.returns or 0}"
+            counter += f"   hits {state.hits}"
+            if state.returns is not None:
+                counter += f"   returns {state.returns}"
         if self._clicks is not None:
             counter += f"   clicks {self._clicks}"
         self._text(p, rect, counter, 12, TEXT_DIM, Qt.AlignRight | Qt.AlignBottom)

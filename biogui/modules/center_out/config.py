@@ -99,6 +99,14 @@ _OPTIONAL = {
     "finetune": None,
 }
 _SOURCES = ("scripted", "decoded")
+
+# Random pursuit (pursuit.py): closed loop only, no fixed targets and no return to the centre
+PURSUIT_TASK = "random_pursuit"
+_PURSUIT_REQUIRED = {"task", "nTrials", "radius", "targetSize", "cursorSize", "phases_ms", "rest_ms", "start_ms",
+                     "seed", "source", "holdTolerance", "reachTimeout_ms", "decoder"}
+_PURSUIT_OPTIONAL = {"instruction": "", "frameRate_hz": 60, "screen": None, "fullScreen": False, "windowSize": 700,
+                     "stayOnTop": True, "minDistance": 0.3}
+PURSUIT_PHASE_KEYS = ("holdTarget", CLENCH_KEY)
 FINETUNE_KEYS = {"subject", "from", "closedLoopConfig"}
 DECODER_KEYS = {"path", "gain", "deadZone", "smoothing"}
 DECODER_CLICK_KEYS = {"clickThreshold", "clickHold_ms"}
@@ -123,6 +131,8 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
     """
     if not isinstance(config, dict):
         return None, "The configuration must be a JSON object."
+    if config.get("task") == PURSUIT_TASK:
+        return _validatePursuit(config)
 
     provided = set(config.keys())
     missing = _REQUIRED - provided
@@ -226,6 +236,58 @@ def _validateClosedLoop(out: dict) -> tuple[dict | None, str]:
     if "clickHold_ms" in d and (not _isNumber(d["clickHold_ms"]) or d["clickHold_ms"] < 0):
         return None, "'decoder.clickHold_ms' must be a non-negative number (milliseconds)."
     return out, ""
+
+
+def _validatePursuit(config: dict) -> tuple[dict | None, str]:
+    """A random_pursuit config: phases_ms has holdTarget and clench (the longest wait for a click)."""
+    provided = set(config)
+    missing = _PURSUIT_REQUIRED - provided
+    extra = provided - _PURSUIT_REQUIRED - set(_PURSUIT_OPTIONAL)
+    if missing:
+        return None, "JSON is missing required keys: " + ", ".join(sorted(missing))
+    if extra:
+        return None, "JSON contains unknown keys for random_pursuit: " + ", ".join(sorted(extra))
+    if config["source"] != "decoded":
+        return None, "random_pursuit is closed loop only: 'source' must be \"decoded\"."
+    if not _isInt(config["nTrials"]) or config["nTrials"] <= 0:
+        return None, "'nTrials' must be a positive integer."
+    for key in ("radius", "targetSize", "cursorSize"):
+        if not _isNumber(config[key]) or config[key] <= 0:
+            return None, f"'{key}' must be a positive number."
+    if config["radius"] + config["targetSize"] > 1:
+        return None, "'radius' + 'targetSize' must be <= 1 so targets stay in the workspace."
+    phases = config["phases_ms"]
+    if not isinstance(phases, dict) or set(phases) != set(PURSUIT_PHASE_KEYS):
+        return None, f"random_pursuit 'phases_ms' must have exactly: {', '.join(PURSUIT_PHASE_KEYS)}."
+    for key in phases:
+        if not _isInt(phases[key]) or phases[key] <= 0:
+            return None, f"'phases_ms.{key}' must be a positive integer (milliseconds)."
+    for key in ("rest_ms", "start_ms"):
+        if not _isInt(config[key]) or config[key] < 0:
+            return None, f"'{key}' must be a non-negative integer (milliseconds)."
+    seed = config["seed"]
+    if seed is not None and (not _isInt(seed) or seed < 0):
+        return None, "'seed' must be null or a non-negative integer."
+
+    out = dict(config)
+    out["phases_ms"] = dict(phases)
+    for key, default in _PURSUIT_OPTIONAL.items():
+        out.setdefault(key, default)
+    if not _isNumber(out["minDistance"]) or not 0 <= out["minDistance"] <= 2 * out["radius"]:
+        return None, "'minDistance' must be a number between 0 and 2 x 'radius'."
+    if not isinstance(out["instruction"], str):
+        return None, "'instruction' must be a string."
+    if not _isNumber(out["frameRate_hz"]) or not 10 <= out["frameRate_hz"] <= 240:
+        return None, "'frameRate_hz' must be a number between 10 and 240."
+    if out["screen"] is not None and (not _isInt(out["screen"]) or out["screen"] < 0):
+        return None, "'screen' must be null or a non-negative integer."
+    for key in ("fullScreen", "stayOnTop"):
+        if not isinstance(out[key], bool):
+            return None, f"'{key}' must be true or false."
+    if not _isInt(out["windowSize"]) or out["windowSize"] < 200:
+        return None, "'windowSize' must be an integer >= 200 (pixels)."
+    out.update(idleTrials=False, finetune=None)  # read by the panel and controller for every task
+    return _validateClosedLoop(out)
 
 
 def loadCenterOutConfig(filePath: str) -> tuple[dict | None, str]:
