@@ -141,6 +141,7 @@ class SessionLogger:
         self._decoderWriter = None
         self._decoderRows = 0
         self._clicks: list[dict] = []
+        self._tuning: list[dict] = []
 
     @property
     def decoderPath(self) -> str:
@@ -228,6 +229,14 @@ class SessionLogger:
             "target": seg.target if seg else 0, "phase": seg.phase if seg else 0,
         })
 
+    def logTuning(self, perf: float, wall_ms: float, name: str, value: float) -> None:
+        """A live change of a decoder setting (gain, kalmanTau_s, kalmanProcessScale) and when it happened."""
+        seg = self._stateMachine.segments[-1] if self._stateMachine.segments else None
+        self._tuning.append({
+            "t_perf": perf, "t_task_s": perf - self._perf0, "t_wall_ms": wall_ms, "setting": name, "value": value,
+            "trial": seg.trial if seg else 0, "phase": seg.phase if seg else 0,
+        })
+
     def close(self, reason: str) -> None:
         """Close the frame log and write the final session file."""
         if self._csvFile is None:
@@ -285,6 +294,7 @@ class SessionLogger:
             "frameLog": os.path.basename(self.csvPath),
             "trials": list(getattr(sm, "results", [])),
             **({"clicks": self._clicks} if self._clicks or "click" in self._extra else {}),
+            **({"tuning": self._tuning} if self._tuning else {}),
             **self._extra,
             "segments": segments,
         }

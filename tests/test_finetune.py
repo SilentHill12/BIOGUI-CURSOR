@@ -76,6 +76,41 @@ def test_finetune_config_is_validated(testConfig):
         assert validateCenterOutConfig({**raw, "finetune": bad})[0] is None
 
 
+def test_finetune_extra_decoders_are_validated(testConfig):
+    from biogui.modules.center_out.config import validateCenterOutConfig
+
+    raw = {k: v for k, v in testConfig.items() if k not in ("holdTolerance", "reachTimeout_ms", "decoder")}
+    good = [{"kind": "latent_kalman", "closedLoopConfig": "configs/lk.json"},
+            {"kind": "linear", "from": "decoders/linear_s.json", "closedLoopConfig": "configs/lin.json"},
+            {"kind": "kalman", "from": "decoders/kalman_s.json", "closedLoopConfig": "configs/kf.json"}]
+    ok, err = validateCenterOutConfig({**raw, "finetune": {**FT, "decoders": good}})
+    assert ok is not None and ok["finetune"]["decoders"] == good, err
+    for bad in ({"kind": "cnn", "closedLoopConfig": "c.json"}, {"kind": "linear", "closedLoopConfig": "c.json"},
+                {"kind": "linear", "from": "m.pt", "closedLoopConfig": "c.json"},
+                {"kind": "latent_kalman", "from": "x.json", "closedLoopConfig": "c.json"}, "linear"):
+        assert validateCenterOutConfig({**raw, "finetune": {**FT, "decoders": [bad]}})[0] is None, bad
+    assert validateCenterOutConfig({**raw, "finetune": {**FT, "decoders": good[0]}})[0] is None
+
+
+def test_finetune_command_passes_extra_decoders(qapp):
+    from biogui.modules.center_out import CenterOutController
+
+    module = CenterOutController(fullScreen=False)
+    settings = {**FT, "decoders": [{"kind": "latent_kalman", "closedLoopConfig": "configs/lk.json"},
+                                   {"kind": "kalman", "from": "decoders/k.json", "closedLoopConfig": "configs/kf.json"}]}
+    cmd = module.finetuneCommand("D:/x/subj_cursor_session_2026-01-01_00-00-00.json", settings)
+    assert cmd[-8:] == ["--also", "latent_kalman", "-", "configs/lk.json", "--also", "kalman", "decoders/k.json",
+                        "configs/kf.json"]
+
+
+def test_session_folder_from_a_decoder_files_session_name():
+    from finetune_session import REPO, sessionFolder
+
+    assert sessionFolder("subject0_2026-11-08_16-16-10") == REPO / "sessions" / "subject0" / "2026-11-08_16-16-10"
+    assert sessionFolder("subject1_newcoords_2026-11-03_15-05-32") == (
+        REPO / "sessions" / "subject1_newcoords" / "2026-11-03_15-05-32")
+
+
 def test_shipped_calibration_configs_are_valid():
     from biogui.modules.center_out.config import loadCenterOutConfig
 
@@ -85,6 +120,9 @@ def test_shipped_calibration_configs_are_valid():
     s0, err = loadCenterOutConfig(str(repo / "configs" / "center_out_4_calibration_subject0.json"))
     assert s0 is not None and s0["finetune"]["subject"] == "subject0", err
     assert (s0["nTrials"], s0["nTargets"], s0["idleTrials"]) == (16, 4, False)
+    every, err = loadCenterOutConfig(str(repo / "configs" / "center_out_8_calibration_subject0_all_decoders.json"))
+    assert every is not None and [d["kind"] for d in every["finetune"]["decoders"]] == [
+        "latent_kalman", "linear", "kalman"], err
 
 
 def runModule(qapp, tmp_path, config, finishedBeforeStop=True):

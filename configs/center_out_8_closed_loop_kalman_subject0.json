@@ -1,0 +1,17 @@
+{
+  "task": "center_out_8",
+  "nTrials": 32,
+  "nTargets": 8,
+  "radius": 0.7,
+  "targetSize": 0.12,
+  "cursorSize": 0.06,
+  "phases_ms": {"holdCenter": 1000, "cue": 500, "moveOut": 2000, "holdTarget": 500, "clench": 1500, "moveBack": 2000, "holdEnd": 500},
+  "rest_ms": 2000,
+  "start_ms": 15000,
+  "seed": null,
+  "source": "decoded",
+  "instruction": "Rest your tongue until the trials start, then move the blue dot to the target. On CLENCH, clench your jaw until the word goes away.",
+  "decoder": {"path": "decoders/kalman_subject0.json", "gain": 1.3, "deadZone": 0.1, "smoothing": 1, "kalmanTau_s": 0.1, "kalmanProcessScale": 0.3},
+  "holdTolerance": 0.12,
+  "reachTimeout_ms": 8000
+}

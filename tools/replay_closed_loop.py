@@ -41,6 +41,8 @@ def direct_outputs(pkts, decoderPath: str, firstTs: float, decoderConfig: dict |
     d = decoderConfig or {}
     if "fixedLevel" in d:  # as the live run applies it
         live.setFixedLevel(d["fixedLevel"])
+    if hasattr(decoder, "setDynamics"):  # Kalman settings from the config, as the live run applies them
+        decoder.setDynamics(d.get("kalmanTau_s"), d.get("kalmanProcessScale"), live.spec["step_s"])
     out = {}
     for emg, ts, _ in pkts:
         if float(ts[-1, 0]) + 2507 >= firstTs:
