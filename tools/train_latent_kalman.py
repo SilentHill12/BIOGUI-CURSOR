@@ -19,6 +19,7 @@ the script
 - fits the Kalman filter of analysis/kalman.py on h: rectified velocity state, C, d, Q by least
   squares, memory tau chosen from TAUS by leave-one-block-out over the given sessions;
 - prints the held-out scores of the Kalman filter next to the CNN's own output on the same windows;
+- with --fixed-level, builds the features with the level held at that value (decoder.fixedLevel live);
 - writes the checkpoint with a "kalman" entry. Load it like any CNN checkpoint (decoder.path in the
   config); clicks still come from the CNN's clench output.
 """
@@ -47,7 +48,7 @@ from biogui.modules.center_out.decoder import CnnDecoder, _KalmanFilter  # noqa:
 TAUS = [0.1, 0.2, 0.4]
 
 
-def load_closed(folder: Path, model, ckpt: dict, checkpoint: str) -> dict:
+def load_closed(folder: Path, model, ckpt: dict, checkpoint: str, fixed_level: float | None = None) -> dict:
     """The checkpoint's live inputs on a closed-loop session's logged windows, its hidden layer, and ReFIT labels."""
     import csv
     from biogui.modules.center_out.decoder import loadDecoder
@@ -58,6 +59,8 @@ def load_closed(folder: Path, model, ckpt: dict, checkpoint: str) -> dict:
     rows = list(csv.DictReader(open(next(folder.glob("*_cursor_decoder_*.csv")), newline="")))
     wall2ts = {float(r["t_wall"]): round(float(r["device_ts_us"])) for r in rows}
     _, live, _ = loadDecoder(checkpoint)
+    if fixed_level is not None:  # as a closed loop with decoder.fixedLevel
+        live.setFixedLevel(fixed_level)
     first, got = float(rows[0]["device_ts_us"]), {}
     for emg, ts, _ in packets(readBio(str(next(folder.glob("*.bio"))))):
         if float(ts[-1, 0]) + 2507 >= first:  # calibrated just before the first logged output, as live
@@ -71,14 +74,14 @@ def load_closed(folder: Path, model, ckpt: dict, checkpoint: str) -> dict:
                 use=c["mv"].astype(bool), block=c["seg"])
 
 
-def load_session(folder: Path, model, ckpt: dict, checkpoint: str) -> dict:
+def load_session(folder: Path, model, ckpt: dict, checkpoint: str, fixed_level: float | None = None) -> dict:
     if is_closed_loop(folder):
-        return load_closed(folder, model, ckpt, checkpoint)
+        return load_closed(folder, model, ckpt, checkpoint, fixed_level)
     subject, stamp = folder.parent.name, folder.name
     aligned = REPO / "Data" / "aligned" / f"{subject}_{stamp}_aligned.npz"
     if not aligned.exists():
         subprocess.run([sys.executable, str(REPO / "tools" / "align_session.py"), str(folder)], check=True)
-    env = checkpoint_envelopes(str(aligned), ckpt["features"])
+    env = checkpoint_envelopes(str(aligned), {**ckpt["features"], "fixed_level": fixed_level})
     h, v = latent_states(model, ckpt, env.x.astype(np.float64))
     use = (env.kind == KIND_TRIAL) & ~env.dropped
     tIdx = np.nonzero(env.trial > 0)[0]
@@ -127,6 +130,9 @@ def main() -> None:
     ap.add_argument("sessions", nargs="+", help="kept session folders to fit the Kalman filter on: open-loop "
                     "calibrations and/or closed-loop runs (ReFIT labels)")
     ap.add_argument("--out", help="default: <checkpoint>_lkf.pt")
+    ap.add_argument("--fixed-level", type=float, help="build every session's features with the level held here "
+                    "(raw RMS), as a closed loop with decoder.fixedLevel (tools/calibration_level.py); default: the "
+                    "30 s running level")
     args = ap.parse_args()
 
     ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
@@ -134,7 +140,7 @@ def main() -> None:
     model = CnnDecoder(ckpt).model
     sessions = []
     for f in args.sessions:
-        s = load_session(Path(f).resolve(), model, ckpt, args.checkpoint)
+        s = load_session(Path(f).resolve(), model, ckpt, args.checkpoint, args.fixed_level)
         sessions.append(s)
         labels = "ReFIT intended velocity" if s["lag"] == "ReFIT" else f"lag {s['lag']} ms"
         print(f"{s['name']}: {s['use'].sum()} labelled windows, {labels}, {s['block'].max() + 1} blocks", flush=True)
@@ -152,7 +158,7 @@ def main() -> None:
     V = np.vstack([s["Y"][s["use"]] for s in sessions])
     kalman = fit_kalman(H, V, tau_s=tau, dt=ckpt["features"]["step_s"])
     kalman["fitted_on"] = {"sessions": [s["name"] for s in sessions], "lags_ms": [s["lag"] for s in sessions],
-                           "held_out_mean_r2": scores}
+                           "held_out_mean_r2": scores, "fixed_level": args.fixed_level}
     out = args.out or str(Path(args.checkpoint).with_suffix("")) + "_lkf.pt"
     torch.save({**ckpt, "kalman": kalman}, out)
     print(f"\nwrote {out} (tau {tau} s)")

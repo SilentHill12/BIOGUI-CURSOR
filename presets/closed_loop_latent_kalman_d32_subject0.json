@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "dataSources": [
+    {
+      "name": "TCP socket - port 3333",
+      "dataSourceType": "TCP socket",
+      "interfacePath": "interfaces/interface_gapwatch.py",
+      "filePath": "Data/subject0_closed_loop/cursor_subject0_closed_loop",
+      "settings": {
+        "socketPort": 3333
+      },
+      "sigsConfigs": {
+        "emg": {
+          "fs": 2000,
+          "nCh": 16,
+          "chSpacing": 1,
+          "showYAxis": false,
+          "filtType": "highpass",
+          "freqs": [
+            10.0
+          ],
+          "filtOrder": 4,
+          "notchFreq": 60.0,
+          "qFactor": 30.0
+        },
+        "battery": {
+          "fs": 400,
+          "nCh": 1,
+          "chSpacing": 0,
+          "showYAxis": true
+        },
+        "counter": {
+          "fs": 400,
+          "nCh": 1,
+          "showYAxis": false
+        },
+        "ts": {
+          "fs": 400,
+          "nCh": 1,
+          "showYAxis": false
+        }
+      }
+    }
+  ],
+  "modules": {
+    "centerOut": {
+      "enabled": true,
+      "config": "configs/center_out_8_closed_loop_latent_kalman_d32_subject0_fixed_level.json"
+    }
+  }
+}
