@@ -20,6 +20,9 @@ writes both kinds.
 A CNN checkpoint with a "kalman" entry (tools/train_latent_kalman.py) loads as LatentKalmanDecoder:
 the CNN's last hidden layer is the observation of a Kalman filter that gives the velocity.
 
+A checkpoint with "rnn_config" instead of "cnn_config" (analysis/rnn_decoder.py save) loads as RnnDecoder:
+a GRU/LSTM network (analysis/recurrent.py) stepped once per window, its state carried between windows.
+
 To add a model: write a Decoder subclass and add it to DECODER_KINDS. The rest of the
 closed loop only calls predict(). A CNN checkpoint (.pt, from
 analysis/decoder_quickstart.py --save-model) can be used directly as a decoder path.
@@ -269,6 +272,61 @@ class LatentKalmanDecoder(CnnDecoder):
         return self.filter.step(h)
 
 
+class RnnDecoder(Decoder):
+    """
+    Recurrent network from a checkpoint (analysis/rnn_decoder.py save): one step per feature window,
+    the recurrent state carried to the next, which equals one pass over the whole sequence. Optional
+    conv blocks before the recurrent layer keep a buffer of their receptive field. Clench output and
+    click settings as CnnDecoder.
+    """
+
+    kind = "rnn"
+    WARM_WINDOWS = 10  # the training loss skipped each crop's first 10 windows (state from 0): clicks wait as long
+
+    def __init__(self, checkpoint: dict) -> None:
+        import torch
+
+        from analysis.recurrent import RecurrentDecoder
+
+        self._torch = torch
+        torch.set_num_threads(1)
+        self.clickSettings = checkpoint.get("clench")
+        self.model = RecurrentDecoder(**checkpoint["rnn_config"])
+        self.model.load_state_dict(checkpoint["state_dict"])
+        self.model.eval()
+        self._mu = checkpoint["mu"].numpy()
+        self._sd = checkpoint["sd"].numpy()
+        self._ymu = checkpoint["ymu"].numpy()
+        self._ysd = checkpoint["ysd"].numpy()
+        self.inputSize = len(self._mu)
+        self._buffer: deque = deque(maxlen=self.model.convReceptive)
+        self.reset()
+
+    def reset(self) -> None:
+        self._state = None
+        self._steps = 0
+        self._buffer.clear()
+
+    @property
+    def warm(self) -> bool:
+        return self._steps >= max(self.WARM_WINDOWS, self.model.convReceptive)
+
+    def predict(self, x: np.ndarray) -> tuple[float, float]:
+        self._buffer.append((x - self._mu) / self._sd)
+        seq = self._torch.from_numpy(np.array(self._buffer, dtype=np.float32).T[None])  # (1, C, T)
+        with self._torch.no_grad():
+            h = self.model.inp(seq)
+            for blk in self.model.blocks:
+                h = h + blk(h)
+            y, self._state = self.model.rnn(h[:, :, -1:].transpose(1, 2), self._state)
+            out = self.model.out(y)[0, -1].numpy()
+        self._steps += 1
+        v = out[:2] * self._ysd + self._ymu
+        if self.clickSettings is not None:
+            self.clench = float(1 / (1 + np.exp(-out[2])))
+        return float(v[0]), float(v[1])
+
+
 DECODER_KINDS = {"linear": LinearDecoder, "kalman": KalmanDecoder}
 
 
@@ -287,7 +345,10 @@ def _loadCheckpoint(filePath: str) -> tuple[Decoder, LiveFeatures, dict]:
                 "ratios": f.get("ratios", False), "level_input": f.get("level_input", False),
                 "bands": f.get("bands", []), "td_features": f.get("td_features", [])}
         features = LiveFeatures(f["channels"], spec)
-        decoder = LatentKalmanDecoder(checkpoint) if "kalman" in checkpoint else CnnDecoder(checkpoint)
+        if "rnn_config" in checkpoint:
+            decoder = RnnDecoder(checkpoint)
+        else:
+            decoder = LatentKalmanDecoder(checkpoint) if "kalman" in checkpoint else CnnDecoder(checkpoint)
     except (ImportError, OSError, RuntimeError, KeyError, TypeError, pickle.UnpicklingError) as e:
         raise ValueError(f"could not load CNN checkpoint {filePath}: {e!r}") from e
     if decoder.inputSize != features.inputSize:
