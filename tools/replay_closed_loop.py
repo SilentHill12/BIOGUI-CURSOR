@@ -30,7 +30,7 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
-def direct_outputs(pkts, decoderPath: str, firstTs: float) -> dict:
+def direct_outputs(pkts, decoderPath: str, firstTs: float, decoderConfig: dict | None = None) -> dict:
     """
     Decoder outputs for the same packets with no Qt, task or cursor involved, calibrating
     just before the packet that gave the first logged output, as the live run did.
@@ -38,6 +38,9 @@ def direct_outputs(pkts, decoderPath: str, firstTs: float) -> dict:
     from biogui.modules.center_out.decoder import loadDecoder
 
     decoder, live, _ = loadDecoder(decoderPath)
+    d = decoderConfig or {}
+    if "fixedLevel" in d:  # as the live run applies it
+        live.setFixedLevel(d["fixedLevel"])
     out = {}
     for emg, ts, _ in pkts:
         if float(ts[-1, 0]) + 2507 >= firstTs:
@@ -162,7 +165,7 @@ def main() -> None:
     print(f"  new decoder outputs every {np.median(gaps[gaps > 10]):.1f} ms (median, between packets); "
           f"processing a packet: median {np.median(proc):.2f} ms, max {proc.max():.2f} ms")
 
-    direct = direct_outputs(pkts, decoderFile(config), float(rows[0]["device_ts_us"]))
+    direct = direct_outputs(pkts, decoderFile(config), float(rows[0]["device_ts_us"]), config["decoder"])
     diffs = []
     for r in rows:
         v = direct.get(round(float(r["device_ts_us"])))

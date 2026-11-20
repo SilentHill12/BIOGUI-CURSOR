@@ -363,6 +363,8 @@ class CenterOutController(QObject):
         """Load the decoder and listen to the raw EMG. False if that is not possible."""
         try:
             self._decoder, self._liveFeatures, bundle = loadDecoder(decoderFile(config))
+            if "fixedLevel" in config["decoder"]:  # level held at the calibration's, not the running average
+                self._liveFeatures.setFixedLevel(config["decoder"]["fixedLevel"])
         except ValueError as e:
             QMessageBox.critical(self._confWidget, "Invalid decoder", str(e))
             return False

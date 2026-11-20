@@ -67,11 +67,14 @@ def live_envelopes(
     bio_path: str | None = None,
     bands=(),
     td_features=(),
+    fixed_level: float | None = None,
 ) -> LiveEnvelopes:
     """
     Run the recorded packets through LiveFeatures. Windows before calibration (the START
     screen) produce no input and are left out, as live. rms is the live RMS divided by the
     live global scale; x is log(rms / running level), with ratios / level_input as asked.
+    fixed_level (raw RMS): the level held there instead of the running average, as the closed loop's
+    decoder.fixedLevel does (tools/calibration_level.py).
     """
     from align_session import findSessionFiles
     from check_trigger_alignment import readBio
@@ -88,7 +91,7 @@ def live_envelopes(
     spec = {"fs": fs, "win_s": win_s, "step_s": step_s, "highpass_hz": highpass_hz, "lowpass_hz": lowpass_hz,
             "notch_hz": notch_hz, "n_harmonics": n_harmonics, "level_tau_s": level_tau_s,
             "log_inputs": True, "ratios": ratios, "level_input": level_input,
-            "bands": [list(b) for b in bands], "td_features": list(td_features)}
+            "bands": [list(b) for b in bands], "td_features": list(td_features), "fixed_level": fixed_level}
     live = LiveFeatures(keep, spec)
 
     # Calibration ends with the START screen, on the task clock (segment_times rows: kind, ..., start, end)
@@ -144,7 +147,8 @@ def checkpoint_envelopes(aligned_path: str, f: dict, causal: bool = True):
                               highpass_hz=f.get("highpass_hz", 20.0), n_harmonics=f.get("n_harmonics", 8),
                               lowpass_hz=f.get("lowpass_hz"), level_tau_s=f.get("running_level_tau_s", 30.0),
                               ratios=f.get("ratios", False), level_input=f.get("level_input", False),
-                              bands=f.get("bands", []), td_features=f.get("td_features", []))
+                              bands=f.get("bands", []), td_features=f.get("td_features", []),
+                              fixed_level=f.get("fixed_level"))
     from analysis.features import compute_envelopes
     return compute_envelopes(aligned_path, f["drop_channels"], win_s=f["win_s"], step_s=f["step_s"], causal=causal,
                              highpass_hz=f.get("highpass_hz", 20.0), n_harmonics=f.get("n_harmonics", 8),

@@ -18,7 +18,8 @@ Each packet (raw, as written to the .bio):
    Both divide all channels alike, so relative channel amplitude is kept;
 6. optionally ("ratios", with "log_inputs"): after the log, subtract the mean over
    channels, so the input is each channel relative to all of them and overall
-   loudness drops out; with "level_input" too, that mean is appended as one more
+   loudness drops out ("fixed_level" holds the level at a value measured on a calibration,
+   tools/calibration_level.py, instead of the running average); with "level_input" too, that mean is appended as one more
    input, so loudness (e.g. a jaw clench) is kept, apart from the pattern;
 7. optionally ("bands", with "log_inputs"): for each [low, high] band, the filtered EMG
    is band-passed too, and log(band RMS / full RMS) of every channel is appended: the
@@ -61,6 +62,7 @@ DEFAULT_SPEC = {
     "notch_hz": 60.0,
     "n_harmonics": 8,
     "level_tau_s": 30.0,
+    "fixed_level": None,  # raw RMS (mean over kept channels): hold the level here instead of the running average
     "history": 0,  # previous windows stacked after the current one
     "log_inputs": False,  # log of the normalized envelopes (e.g. for an MLP)
     "ratios": False,  # with log_inputs: subtract the mean over channels (log of channel / geometric mean)
@@ -164,7 +166,22 @@ class LiveFeatures:
         rms = np.array(self._calib)
         self.scale = float(np.median(rms))
         self._level = float((rms / self.scale).mean())
+        if self.spec["fixed_level"] is not None:
+            self._level = float(self.spec["fixed_level"]) / self.scale
         self._calib = []
+
+    def setFixedLevel(self, rawLevel: float | None) -> None:
+        """Hold the level at rawLevel (raw RMS, mean over kept channels) instead of averaging; before calibration."""
+        if rawLevel is not None and not rawLevel > 0:
+            raise ValueError("the fixed level must be positive")
+        if self.calibrated:
+            raise ValueError("set the fixed level before calibration")
+        self.spec["fixed_level"] = None if rawLevel is None else float(rawLevel)
+
+    @property
+    def rawLevel(self) -> float | None:
+        """The current level in raw RMS units (scale x level), or None before calibration."""
+        return None if self._level is None else self.scale * self._level
 
     # ---------- Dropouts ----------
 
@@ -241,8 +258,9 @@ class LiveFeatures:
         level0 = self._level
         current = env / self._level
         # The level only uses windows before this one, then takes this one in
-        a = self.spec["step_s"] / self.spec["level_tau_s"]
-        self._level = (1 - a) * self._level + a * float(env.mean())
+        if self.spec["fixed_level"] is None:
+            a = self.spec["step_s"] / self.spec["level_tau_s"]
+            self._level = (1 - a) * self._level + a * float(env.mean())
         if self.spec["log_inputs"]:
             current = np.log(np.maximum(current, 1e-9))
             if self.spec["ratios"]:

@@ -42,7 +42,9 @@ Optional keys:
     "gain": multiplies decoded velocity, "deadZone": speeds below it count as zero,
     "smoothing": moving average over this many decoder outputs, and for a clench
     decoder (analysis/clench_detect.py --save-model) optionally "clickThreshold" and
-    "clickHold_ms", which override the click settings saved with the model};
+    "clickHold_ms", which override the click settings saved with the model; optionally
+    "fixedLevel": hold the running level at this value (raw RMS, the mean over kept
+    channels, from tools/calibration_level.py) instead of the 30 s running average};
   - "holdTolerance": how close counts as on the target or centre (workspace units);
   - "reachTimeout_ms": time allowed for the reach, and separately for the return.
   In closed loop, phases_ms.moveOut and moveBack are unused; the cursor ends those
@@ -109,7 +111,7 @@ _PURSUIT_OPTIONAL = {"instruction": "", "frameRate_hz": 60, "screen": None, "ful
 PURSUIT_PHASE_KEYS = ("holdTarget", CLENCH_KEY)
 FINETUNE_KEYS = {"subject", "from", "closedLoopConfig"}
 DECODER_KEYS = {"path", "gain", "deadZone", "smoothing"}
-DECODER_CLICK_KEYS = {"clickThreshold", "clickHold_ms"}
+DECODER_CLICK_KEYS = {"clickThreshold", "clickHold_ms", "fixedLevel"}
 MIN_DECODED_START_MS = 10000
 
 
@@ -222,7 +224,7 @@ def _validateClosedLoop(out: dict) -> tuple[dict | None, str]:
     d = out["decoder"]
     if not isinstance(d, dict) or not DECODER_KEYS <= set(d) or set(d) - DECODER_KEYS - DECODER_CLICK_KEYS:
         return None, ("Closed loop needs 'decoder' with: path, gain, deadZone, smoothing, and optionally "
-                      "clickThreshold, clickHold_ms.")
+                      "clickThreshold, clickHold_ms, fixedLevel.")
     if not isinstance(d["path"], str) or not d["path"]:
         return None, "'decoder.path' must be a file path."
     if not _isNumber(d["gain"]) or d["gain"] <= 0:
@@ -235,6 +237,8 @@ def _validateClosedLoop(out: dict) -> tuple[dict | None, str]:
         return None, "'decoder.clickThreshold' must be a number between 0 and 1."
     if "clickHold_ms" in d and (not _isNumber(d["clickHold_ms"]) or d["clickHold_ms"] < 0):
         return None, "'decoder.clickHold_ms' must be a non-negative number (milliseconds)."
+    if "fixedLevel" in d and (not _isNumber(d["fixedLevel"]) or d["fixedLevel"] <= 0):
+        return None, "'decoder.fixedLevel' must be a positive number (raw RMS, tools/calibration_level.py)."
     return out, ""
 
 

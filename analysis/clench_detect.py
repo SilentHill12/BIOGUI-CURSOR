@@ -361,7 +361,8 @@ def clenchSequences(aligned, dropChannels, lag_ms, features=None):
                              highpass_hz=f.get("highpass_hz", 20.0), n_harmonics=f.get("n_harmonics", 8),
                              lowpass_hz=f.get("lowpass_hz"), level_tau_s=f.get("running_level_tau_s", 30.0),
                              ratios=f.get("ratios", False), level_input=f.get("level_input", False),
-                             bands=f.get("bands", []), td_features=f.get("td_features", []))
+                             bands=f.get("bands", []), td_features=f.get("td_features", []),
+                             fixed_level=f.get("fixed_level"))
     else:
         env = compute_envelopes(aligned, dropChannels, win_s=f.get("win_s", 0.2), step_s=f.get("step_s", 0.05),
                                 causal=True, highpass_hz=f.get("highpass_hz", 20.0),
