@@ -1,6 +1,6 @@
 {
   "task": "center_out_8",
-  "nTrials": 32,
+  "nTrials": 16,
   "nTargets": 8,
   "radius": 0.7,
   "targetSize": 0.12,
