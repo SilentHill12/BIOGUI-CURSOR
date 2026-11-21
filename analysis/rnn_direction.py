@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -52,12 +53,13 @@ from analysis.clench_detect import IGNORE, ClenchCNN  # noqa: E402
 from analysis.decoder_quickstart import FINETUNE_LR, cutCrops  # noqa: E402
 from analysis.recurrent import RecurrentDecoder  # noqa: E402
 
-OUT = REPO / "Data" / "rnn_direction"
+OUT = Path(os.environ.get("RNN_DIRECTION_OUT", REPO / "Data" / "rnn_direction"))
 TRAIN_CLOSED, VAL = ["cl4"], "cl8"
 DIR_MSE, SPEED_FRAC = 0.25, 0.2
 STAGE_EPOCHS = 60
 EVAL_EVERY, EVAL_FROM = 5, 10
 GRU = ("rnn", {"nHidden": 64})
+GRU_SKIP = ("rnn", {"nHidden": 64, "skip": True})
 CNN = ("cnn", {"dilations": (1, 2, 4, 8, 16, 32)})
 
 # name: (model, options)
@@ -72,7 +74,18 @@ CONFIGS = {
     "g_mse_mix_es": (GRU, dict(loss="mse", closed="mixed", es=True)),
     "c_dir_stage": (CNN, dict(loss="dir", closed="stage")),
     "c_dir_stage_shuf_es": (CNN, dict(loss="dir", closed="stage", shuffle=0.5, es=True)),
+    # lag ablation on the best GRU recipe (g_dir_stage_shuf): skip readout, labels one window ahead, both
+    "g_best_skip": (GRU_SKIP, dict(loss="dir", closed="stage", shuffle=0.5)),
+    "g_best_lead": (GRU, dict(loss="dir", closed="stage", shuffle=0.5, lead=1)),
+    "g_best_skip_lead": (GRU_SKIP, dict(loss="dir", closed="stage", shuffle=0.5, lead=1)),
 }
+LAG_ABLATION = ["b_gru", "g_dir_stage_shuf", "g_best_skip", "g_best_lead", "g_best_skip_lead", "c_dir_stage"]
+PLAIN = {"b_gru": "Old GRU (copies the scripted trajectory)",
+         "g_dir_stage_shuf": "Best GRU so far (direction first + closed-loop stage + shuffled chunks)",
+         "g_best_skip": "Best GRU + skip connection",
+         "g_best_lead": "Best GRU + trained to predict one window ahead",
+         "g_best_skip_lead": "Best GRU + skip connection + one window ahead",
+         "c_dir_stage": "Best CNN (direction first + closed-loop stage), for reference"}
 
 
 def make_model(cfg, nIn):
@@ -104,11 +117,12 @@ def chunk_shuffle(X, Y, M, g, p):
     return X, Y, M
 
 
-def fit(model, seqs, stats, epochs, lr, seed, recurrent, opt, val=None, speedThr=None):
+def fit(model, seqs, stats, epochs, lr, seed, recurrent, opt, val=None, speedThr=None, onEpoch=None):
     """
     Train in place on [(X (C,T), Y (2,T), mv, yc, isDir)]. Loss per window: MSE (standardized velocity) or, for
     isDir windows, (1 - cos) where the label speed exceeds speedThr plus DIR_MSE x MSE; plus the clench BCE.
     val: a closed-loop cache scored every EVAL_EVERY epochs (cosine to its ReFIT label); the best epoch is restored.
+    onEpoch(epoch, mean training loss, model in eval mode) after each epoch.
     """
     mu, sd, ymu, ysd = stats
     yc = np.hstack([s[3] for s in seqs])
@@ -124,6 +138,7 @@ def fit(model, seqs, stats, epochs, lr, seed, recurrent, opt, val=None, speedThr
     best, bestScore, history = None, -np.inf, []
     for epoch in range(epochs):
         model.train()
+        losses = []
         crops = cutCrops(data, rd.CROP, g)
         for idx in torch.randperm(len(crops), generator=g).split(rd.BATCH):
             X, Y, M = (torch.stack(z) for z in zip(*(crops[i] for i in idx)))
@@ -152,6 +167,10 @@ def fit(model, seqs, stats, epochs, lr, seed, recurrent, opt, val=None, speedThr
             if recurrent:
                 nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optim.step()
+            losses.append(float(loss))
+        if onEpoch is not None:
+            model.eval()
+            onEpoch(epoch, float(np.mean(losses)), model)
         if val is not None and epoch + 1 >= EVAL_FROM and (epoch + 1) % EVAL_EVERY == 0:
             model.eval()
             s = val_cos(model, stats, val)
@@ -190,12 +209,58 @@ def speed_threshold(seqs):
     return SPEED_FRAC * float(sp.max())
 
 
-def pretrain(cfg, seed):
+def lead(seqs, n):
+    """Training labels moved n windows earlier: the model at window t learns the velocity of window t + n (the
+    last n windows repeat the final label). Scoring always uses the unshifted labels."""
+    if not n:
+        return seqs
+    sh = lambda A: np.concatenate([A[..., n:], np.repeat(A[..., -1:], n, axis=-1)], axis=-1)  # noqa: E731
+    return [(X, sh(Y), sh(M), c, *rest) for X, Y, M, c, *rest in seqs]
+
+
+def delay_fine(label, pred):
+    """Delay (ms) of the decoded speed behind the label speed: the cross-correlation peak over -6..15 windows,
+    refined between windows by a parabola through the peak and its neighbours (so finer than one 50 ms window)."""
+    sp, sph = np.hypot(*label.T), np.hypot(*pred.T)
+    lags = np.arange(-6, 16)
+    cc = np.array([np.corrcoef(sp[:len(sp) - k] if k >= 0 else sp[-k:], sph[k:] if k >= 0 else sph[:len(sph) + k])[0, 1]
+                   for k in lags])
+    i = int(np.argmax(cc))
+    off = 0.0
+    if 0 < i < len(cc) - 1:
+        a, b, c = cc[i - 1], cc[i], cc[i + 1]
+        den = a - 2 * b + c
+        off = 0.5 * (a - c) / den if den < 0 else 0.0
+    return 50.0 * (lags[i] + off)
+
+
+CURVE_OPEN, CURVE_CLOSED = ["cal8b", "cal9"], ["cl1903", "cl1916", "cl1552"]
+
+
+def curve_recorder(stats, rows, stage):
+    """onEpoch callback: training loss, and without any fine-tune, the new-day open-loop direction (within 45 deg)
+    and delay, and the closed-loop cosine to the ReFIT label."""
+    held = {k: rd.load(k) for k in CURVE_OPEN + CURVE_CLOSED}
+
+    def onEpoch(epoch, loss, model):
+        sc = []
+        for k in CURVE_OPEN:
+            c = held[k]
+            V, _ = rd.predict(model, stats, c["X"].astype(np.float64))
+            m = c["mv"].astype(bool)
+            sc.append((lk.open_scores(c, V, None)["in45"], delay_fine(c["V"][m], V[m])))
+        cl = [cos_to_goal(held[k], rd.predict(model, stats, held[k]["X"].astype(np.float64))[0]) for k in CURVE_CLOSED]
+        rows.append({"stage": stage, "epoch": epoch + 1, "loss": loss, "open_in45": float(np.mean([s[0] for s in sc])),
+                     "open_delay_ms": float(np.mean([s[1] for s in sc])), "closed_cos": float(np.mean(cl))})
+    return onEpoch
+
+
+def pretrain(cfg, seed, curves=None):
     (kind, _), opt = CONFIGS[cfg]
     recurrent = kind == "rnn"
     isDir = opt["loss"] == "dir"
-    openSeqs = tag(rd.pretrain_seqs({}), isDir)
-    closedSeqs = tag(sum((et._closedSeqs(rd.load(k)) for k in TRAIN_CLOSED), []), False)
+    openSeqs = lead(tag(rd.pretrain_seqs({}), isDir), opt.get("lead", 0))
+    closedSeqs = lead(tag(sum((et._closedSeqs(rd.load(k)) for k in TRAIN_CLOSED), []), False), opt.get("lead", 0))
     first = openSeqs + (closedSeqs if opt["closed"] == "mixed" else [])
     mu, sd = rd.input_stats(openSeqs + closedSeqs)
     Yall = np.hstack([s[1][:, s[2].astype(bool)] for s in openSeqs])
@@ -204,17 +269,19 @@ def pretrain(cfg, seed):
     val = rd.load(VAL) if opt.get("es") else None
     torch.manual_seed(seed)
     model = make_model(cfg, mu.shape[0])
-    h1 = fit(model, first, stats, rd.EPOCHS, rd.LR, seed, recurrent, opt, val, thr)
+    rec = (lambda s: curve_recorder(stats, curves, s)) if curves is not None else (lambda s: None)
+    h1 = fit(model, first, stats, rd.EPOCHS, rd.LR, seed, recurrent, opt, val, thr, rec(1))
     h2 = []
     if opt["closed"] == "stage":
-        h2 = fit(model, closedSeqs, stats, STAGE_EPOCHS, FINETUNE_LR, seed, recurrent, {**opt, "shuffle": 0}, val)
+        h2 = fit(model, closedSeqs, stats, STAGE_EPOCHS, FINETUNE_LR, seed, recurrent, {**opt, "shuffle": 0}, val,
+                 None, rec(2))
     return model, stats, thr, {"stage1": h1, "stage2": h2}
 
 
 def finetune(cfg, model, stats, seqs, seed, thr):
     (kind, _), opt = CONFIGS[cfg]
     m = copy.deepcopy(model)
-    seqs = tag(seqs, opt["loss"] == "dir")
+    seqs = lead(tag(seqs, opt["loss"] == "dir"), opt.get("lead", 0))
     mu, sd = rd.input_stats(seqs)
     st = (mu, sd, stats[2], stats[3])
     fit(m, seqs, st, max(rd.FT_EPOCHS_PER_6_BLOCKS * 6 // len(seqs), 1), FINETUNE_LR, seed, kind == "rnn",
@@ -228,8 +295,9 @@ def run_job(cfg, seed):
         return f"{out.name}: exists"
     torch.set_num_threads(2)
     t0 = time.time()
-    model, stats, thr, hist = pretrain(cfg, seed)
-    res = {"config": cfg, "seed": seed, "history": hist, "zero": {}, "ft_open": {}, "ft_closed": {}}
+    curves = []
+    model, stats, thr, hist = pretrain(cfg, seed, curves)
+    res = {"config": cfg, "seed": seed, "history": hist, "curves": curves, "zero": {}, "ft_open": {}, "ft_closed": {}}
     preds = {}
     for k in rd.CALS:
         c = rd.load(k)
@@ -243,7 +311,9 @@ def run_job(cfg, seed):
             held = c["seg"] == b
             Vh[held], Ph[held], has[held] = v[held], p[held], True
         ch = {**c, "mv": c["mv"].astype(bool) & has, "yc": np.where(has, c["yc"], IGNORE)}
-        res["ft_open"][k] = {**lk.open_scores(ch, Vh, None), "auc": rd.clench_auc(ch, Ph)}
+        mm = ch["mv"]
+        res["ft_open"][k] = {**lk.open_scores(ch, Vh, None), "auc": rd.clench_auc(ch, Ph),
+                             "delay_fine_ms": delay_fine(c["V"][mm], Vh[mm])}
         m, st = finetune(cfg, model, stats, rd.seqs_of(k), seed, thr)
         for r in rd.CAL_FOR[k]:
             cr = rd.load(r)
@@ -314,11 +384,91 @@ def report(args):
     print(text)
 
 
+SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300"]  # validated default categorical order
+
+
+def lag_report(args):
+    """Plain-language table and training-curve figure for the lag ablation (LAG_ABLATION)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    cl = [r for k in rd.CALS for r in rd.CAL_FOR[k]]
+    rows = {c: [json.loads(f.read_text()) for f in sorted((OUT / "preds").glob(f"{c}__s*.json"))] for c in LAG_ABLATION}
+    rows = {c: rs for c, rs in rows.items() if rs}
+
+    def per_seed(rs, sec, keys, f):
+        return np.array([np.mean([r[sec][k][f] for k in keys]) for r in rs])
+
+    def fmt(a, scale=1.0, d=0, unit=""):
+        a = a * scale
+        return f"{a.mean():.{d}f}{unit} (±{a.std():.{d}f})"
+
+    head = ["Model", "Lag behind intended movement (ms)", "Direction within 22.5° of the target",
+            "Direction within 45° of the target", "Reaches that point at the right target",
+            "Direction on movements longer than 2 s (1 = perfect)", "Push toward the goal",
+            "Decoded speed while holding still"]
+    lines = ["# Why the GRU lags: skip connection and one-window-ahead training", "",
+             "_Generated by `python analysis/rnn_direction.py lag-report`. Each number is the mean over 3 training "
+             "seeds, with the spread across seeds (± one standard deviation) in brackets. Lag: measured on the new-day "
+             "open-loop calibrations after the daily fine-tune (each block held out), from the delay of the decoded "
+             "speed behind the intended speed, refined to finer than one 50 ms window. All other columns: the six "
+             "closed-loop sessions decoded offline after the daily fine-tune, while the cursor was heading to a goal._",
+             "", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for c, rs in rows.items():
+        lines.append("| " + " | ".join([
+            PLAIN[c], fmt(per_seed(rs, "ft_open", rd.CALS, "delay_fine_ms")),
+            fmt(per_seed(rs, "ft_closed", cl, "cl_in22"), 100, 0, "%"),
+            fmt(per_seed(rs, "ft_closed", cl, "cl_in45"), 100, 0, "%"),
+            fmt(per_seed(rs, "ft_closed", cl, "cl_trials_ok"), 100, 0, "%"),
+            fmt(per_seed(rs, "ft_closed", cl, "cos_long"), 1, 2),
+            fmt(per_seed(rs, "ft_closed", cl, "toward"), 1, 2),
+            fmt(per_seed(rs, "ft_open", rd.CALS, "still"), 1, 3)]) + " |")
+    text = "\n".join(lines) + "\n"
+    (OUT / "lag_report.md").write_text(text)
+    print(text)
+
+    panels = [("loss", "Training loss (lower = fits the training data better; the old GRU's loss and the\n"
+                       "closed-loop stage's loss are defined differently, so compare shapes, not levels)"),
+              ("open_in45", "New day, no fine-tune: share of time\nthe direction is within 45° of the target"),
+              ("open_delay_ms", "New day, no fine-tune: lag behind\nthe intended movement (ms)"),
+              ("closed_cos", "Closed loop, no fine-tune: agreement with\nthe direction to the goal (1 = perfect)")]
+    fig, axes = plt.subplots(2, 2, figsize=(14, 9.5))
+    smooth = lambda y: np.convolve(np.pad(y, 2, mode="edge"), np.ones(5) / 5, mode="valid")  # noqa: E731
+    for ax, (key, title) in zip(axes.flat, panels):
+        for i, (c, rs) in enumerate(rows.items()):
+            Y = np.array([[row[key] for row in r["curves"]] for r in rs])
+            x = np.arange(1, Y.shape[1] + 1)
+            m = smooth(Y.mean(0))
+            ref = c in ("b_gru", "c_dir_stage")
+            ax.fill_between(x, smooth(Y.min(0)), smooth(Y.max(0)), color=SERIES[i], alpha=0.12, lw=0)
+            ax.plot(x, m, color=SERIES[i], lw=2, ls="--" if ref else "-", label=PLAIN[c])
+        ax.axvline(rd.EPOCHS + 0.5, color="#8a8984", lw=1, ls=":")
+        ax.text(rd.EPOCHS + 2, 0.03, "closed-loop\nstage →", transform=ax.get_xaxis_transform(), va="bottom",
+                fontsize=8, color="#52514e")
+        ax.set_title(title, fontsize=10.5, loc="left", color="#0b0b0b")
+        ax.set_xlabel("epoch", color="#52514e")
+        ax.grid(color="#e4e3df", lw=0.8)
+        for s in ("top", "right"):
+            ax.spines[s].set_visible(False)
+        ax.tick_params(colors="#52514e")
+    h, lab = axes[0, 0].get_legend_handles_labels()
+    fig.legend(h, lab, loc="lower center", ncol=2, frameon=False, fontsize=9.5)
+    fig.suptitle("Training curves, mean of 3 seeds (band = range across seeds, 5-epoch running mean). "
+                 "Dashed = reference models", fontsize=11.5, x=0.01, ha="left")
+    fig.tight_layout(rect=(0, 0.09, 1, 0.97))
+    path = Path(args.figure) if args.figure else OUT / "lag_ablation_curves.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=130)
+    print(f"wrote {path}")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["run", "report"])
+    ap.add_argument("cmd", choices=["run", "report", "lag-report"])
+    ap.add_argument("--figure", help="lag-report: where to write the figure")
     ap.add_argument("--configs", nargs="+", default=list(CONFIGS))
     ap.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     ap.add_argument("--workers", type=int, default=6)
     args = ap.parse_args()
-    {"run": run, "report": report}[args.cmd](args)
+    {"run": run, "report": report, "lag-report": lag_report}[args.cmd](args)

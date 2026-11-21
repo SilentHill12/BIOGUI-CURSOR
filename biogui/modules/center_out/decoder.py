@@ -318,8 +318,9 @@ class RnnDecoder(Decoder):
             h = self.model.inp(seq)
             for blk in self.model.blocks:
                 h = h + blk(h)
-            y, self._state = self.model.rnn(h[:, :, -1:].transpose(1, 2), self._state)
-            out = self.model.out(y)[0, -1].numpy()
+            h = h[:, :, -1:].transpose(1, 2)
+            y, self._state = self.model.rnn(h, self._state)
+            out = self.model.readout(y, h)[0, -1].numpy()
         self._steps += 1
         v = out[:2] * self._ysd + self._ymu
         if self.clickSettings is not None:

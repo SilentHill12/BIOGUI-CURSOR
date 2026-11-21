@@ -23,7 +23,8 @@ def checkpoint(nCh=6, **kw):
     }
 
 
-@pytest.mark.parametrize("kw", [{}, {"cell": "lstm"}, {"convDilations": (1, 2)}])
+@pytest.mark.parametrize("kw", [{}, {"cell": "lstm"}, {"convDilations": (1, 2)}, {"skip": True},
+                                {"skip": True, "convDilations": (1, 2)}])
 def test_stepwise_equals_one_pass(kw):
     model, ck = checkpoint(**kw)
     X = np.random.default_rng(1).normal(size=(60, 6))

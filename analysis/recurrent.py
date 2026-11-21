@@ -13,10 +13,13 @@ from analysis.decoder_quickstart import CausalConv1d
 
 class RecurrentDecoder(nn.Module):
     def __init__(self, nCh: int, nHidden: int = 64, nProj: int = 32, convDilations=(), kernel: int = 3,
-                 dropout: float = 0.4, cell: str = "gru"):
+                 dropout: float = 0.4, cell: str = "gru", skip: bool = False):
         super().__init__()
         self.config = dict(nCh=nCh, nHidden=nHidden, nProj=nProj, convDilations=list(convDilations), kernel=kernel,
-                           dropout=dropout, cell=cell)
+                           dropout=dropout, cell=cell, skip=skip)
+        # skip readout: the current window's encoding also feeds the output directly, not only through the
+        # recurrent state, whose update gate smooths (and so delays) what it passes on
+        self.skip = nn.Linear(nProj, 3) if skip else None
         self.inp = nn.Conv1d(nCh, nProj, 1)
         self.blocks = nn.ModuleList(
             nn.Sequential(CausalConv1d(nProj, nProj, kernel, d), nn.GELU(), nn.Dropout(dropout)) for d in convDilations)
@@ -34,6 +37,12 @@ class RecurrentDecoder(nn.Module):
         h = self.inp(x)
         for blk in self.blocks:
             h = h + blk(h)
-        y, state = self.rnn(h.transpose(1, 2), state)
-        o = self.out(self.drop(y)).transpose(1, 2)
+        h = h.transpose(1, 2)
+        y, state = self.rnn(h, state)
+        o = self.readout(y, h).transpose(1, 2)
         return (o, state) if returnState else o
+
+    def readout(self, y, h):
+        """(B, T, nHidden) recurrent output and (B, T, nProj) encoding -> (B, T, 3)."""
+        o = self.out(self.drop(y))
+        return o + self.skip(h) if self.skip is not None else o
