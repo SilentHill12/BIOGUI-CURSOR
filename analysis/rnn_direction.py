@@ -3,6 +3,10 @@ Direction-first training for the recurrent (and CNN) decoders, against the proto
 
     python analysis/rnn_direction.py run [--configs ...] [--seeds 0 1 2] [--workers 6]
     python analysis/rnn_direction.py report
+    python analysis/rnn_direction.py save --config g_best_lead --calibration cal9 --pretrained-out models/x_pre.pt \
+        --out models/x_ft_<stamp>.pt                       # a deployable checkpoint (RnnDecoder)
+    python analysis/rnn_direction.py save --config g_best_lead --from models/x_pre.pt \
+        --calibration subject0_<stamp> --out models/x_ft_<stamp>.pt   # a new day: fine-tune only
 
 Why (analysis/RNN_RESULTS.md, training-curve section): the recurrent decoders fit the scripted open-loop task's
 2 s minimum-jerk velocity profile through their state. Their training loss drops below the CNN's while held-out loss
@@ -328,6 +332,89 @@ def run_job(cfg, seed):
     return f"{out.name}: {res['train_s']:.0f} s"
 
 
+def calibration_key(name):
+    """A calibration given as a key of rnn_decoder.OPEN or as a kept session name (subject0_<stamp>, aligned with
+    tools/align_session.py): its cache is built on first use."""
+    if name not in rd.OPEN:
+        rd.OPEN[name] = name
+    et.OUT, et.OPEN = rd.OUT, rd.OPEN
+    if not (rd.OUT / "cache" / f"{name}.npz").exists():
+        print(et.prep_open(name), flush=True)
+    return name
+
+
+def save(args):
+    """
+    A deployable checkpoint (biogui RnnDecoder): the config's recipe trained (or --from a pretrained file), fine-tuned
+    on the calibration with the config's open-loop loss, click threshold chosen on the calibration with each block
+    held out (as rnn_decoder.py save). Writes --out and, when trained here, --pretrained-out (for later days).
+    """
+    import subprocess as sp
+    from types import SimpleNamespace
+
+    from analysis.clench_detect import REARM_WINDOWS, bestThreshold, clenchBursts
+
+    (kind, _), opt = CONFIGS[args.config]
+    if kind != "rnn":
+        raise SystemExit("save writes recurrent checkpoints only")
+    key = calibration_key(args.calibration)
+    if args.from_:
+        pre = torch.load(args.from_, weights_only=False)
+        if pre["config"] != args.config:
+            raise SystemExit(f"{args.from_} was trained as {pre['config']}, not {args.config}")
+        model = RecurrentDecoder(**pre["rnn_config"])
+        model.load_state_dict(pre["state_dict"])
+        model.eval()
+        stats, thrSpeed = tuple(np.asarray(s) for s in pre["stats"]), pre["speed_threshold"]
+    else:
+        model, stats, thrSpeed, _ = pretrain(args.config, args.seed)
+        if args.pretrained_out:
+            torch.save({"config": args.config, "seed": args.seed, "rnn_config": model.config,
+                        "state_dict": {k: v.cpu() for k, v in model.state_dict().items()},
+                        "stats": [np.asarray(s) for s in stats], "speed_threshold": thrSpeed}, args.pretrained_out)
+            print(f"saved {args.pretrained_out} (pretrained, before any fine-tune)")
+    c = rd.load(key)
+    nB = int(c["seg"].max()) + 1
+    P = np.zeros(len(c["t"]))
+    for b in range(nB):
+        m, st = finetune(args.config, model, stats, rd.seqs_of(key, [x for x in range(nB) if x != b]), args.seed,
+                         thrSpeed)
+        P[c["seg"] == b] = rd.predict(m, st, c["X"].astype(np.float64))[1][c["seg"] == b]
+    aligned = str(REPO / "Data" / "aligned" / f"{rd.OPEN[key]}_aligned.npz")
+    env = SimpleNamespace(t_task=c["t"], kind=c["kind"], phase=c["phase"], target=c["target"])
+    holdMs = 100
+    holdN = int(round(holdMs / 1000 / et.BASE_SPEC["step_s"]))
+    clickThr = bestThreshold(env, c["seg"], list(range(nB)), P, clenchBursts(aligned, et.DROP), holdN)
+    model, (mu, sd, ymu, ysd) = finetune(args.config, model, stats, rd.seqs_of(key), args.seed, thrSpeed)
+    spec = et.BASE_SPEC
+    meta = json.loads(str(np.load(aligned)["meta"]))
+    commit = sp.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    sources = [rd.OPEN[k] for k in rd.TRAIN] + [rd.CLOSED[k] for k in TRAIN_CLOSED]
+    torch.save({
+        "state_dict": {k: v.cpu() for k, v in model.state_dict().items()},
+        "rnn_config": model.config,
+        "outputs": ["vx", "vy", "clench"],
+        **{k: torch.tensor(np.ravel(v), dtype=torch.float32) for k, v in dict(mu=mu, sd=sd, ymu=ymu, ysd=ysd).items()},
+        "features": {"drop_channels": et.DROP, "channels": [ch for ch in range(16) if ch not in et.DROP],
+                     "win_s": spec["win_s"], "step_s": spec["step_s"], "causal": True,
+                     "running_level_tau_s": spec["level_tau_s"], "log": True, "highpass_hz": spec["highpass_hz"],
+                     "lowpass_hz": spec["lowpass_hz"], "notch_hz": spec["notch_hz"], "n_harmonics": spec["n_harmonics"],
+                     "ratios": spec["ratios"], "level_input": spec["level_input"], "bands": spec["bands"],
+                     "td_features": spec["td_features"], "source": "live", "shared_norm": False,
+                     "fs": float(meta["fs_estimated"])},
+        "labels": {"kind": "open loop: planned cursor velocity, trained on direction (1 - cos) + 0.25 MSE; closed "
+                           "loop: ReFIT-style intended velocity (MSE), a separate stage; clench",
+                   "lag_ms": int(c["lag"]), "lead_windows": int(opt.get("lead", 0))},
+        "clench": {"threshold": float(clickThr), "hold_ms": holdMs, "rearm_windows": REARM_WINDOWS},
+        "training": {"config": args.config, "recipe": {k: v for k, v in opt.items()}, "sessions": sources,
+                     "finetuned_on": rd.OPEN[key], "pretrained_from": args.from_, "epochs": rd.EPOCHS,
+                     "stage_epochs": STAGE_EPOCHS, "seed": args.seed, "git_commit": commit,
+                     "script": "analysis/rnn_direction.py save"},
+    }, args.out)
+    print(f"saved {args.out}: {args.config} seed {args.seed}, fine-tuned on {rd.OPEN[key]}, click threshold "
+          f"{clickThr:.3f}")
+
+
 def _job(a):
     try:
         return run_job(*a)
@@ -465,10 +552,16 @@ def lag_report(args):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["run", "report", "lag-report"])
+    ap.add_argument("cmd", choices=["run", "report", "lag-report", "save"])
     ap.add_argument("--figure", help="lag-report: where to write the figure")
     ap.add_argument("--configs", nargs="+", default=list(CONFIGS))
     ap.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--config", help="save: the recipe (a recurrent CONFIGS entry)")
+    ap.add_argument("--calibration", help="save: a key of rnn_decoder.OPEN or a kept session name, subject0_<stamp>")
+    ap.add_argument("--seed", type=int, default=0, help="save: training seed")
+    ap.add_argument("--from", dest="from_", help="save: a --pretrained-out file; skips pretraining (a new day)")
+    ap.add_argument("--pretrained-out", help="save: also write the pretrained model, before any fine-tune")
+    ap.add_argument("--out", help="save: the checkpoint to write")
     args = ap.parse_args()
-    {"run": run, "report": report, "lag-report": lag_report}[args.cmd](args)
+    {"run": run, "report": report, "lag-report": lag_report, "save": save}[args.cmd](args)
