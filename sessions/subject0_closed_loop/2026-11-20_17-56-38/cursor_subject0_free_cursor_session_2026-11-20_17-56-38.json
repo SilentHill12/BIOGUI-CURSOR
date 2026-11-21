@@ -1,0 +1,437 @@
+{
+ "status": "stopped",
+ "endReason": "streaming stopped",
+ "config": {
+  "task": "free_cursor",
+  "duration_s": 300,
+  "cursorSize": 0.06,
+  "start_ms": 15000,
+  "source": "decoded",
+  "instruction": "Rest your tongue until the cursor appears. Then the decoder moves the mouse pointer. Esc: let go, M: take it again.",
+  "decoder": {
+   "fixedLevel": 0.0545502,
+   "path": "models/clench_subject0_2026-11-17_8targets_level_ratios_ll_ft_2026-11-20_17-26-25.pt",
+   "gain": 1.5,
+   "deadZone": 0.1,
+   "smoothing": 1
+  },
+  "systemMouse": {
+   "enabled": true,
+   "clicks": true,
+   "speed_px_s": 800,
+   "takeover_px": 40,
+   "taskWindow": "small"
+  },
+  "frameRate_hz": 60,
+  "screen": null,
+  "fullScreen": false,
+  "windowSize": 700,
+  "stayOnTop": true,
+  "nTrials": 1,
+  "radius": 1.0,
+  "targetSize": 0.06,
+  "seed": null,
+  "rest_ms": 0,
+  "idleTrials": false,
+  "finetune": null,
+  "holdTolerance": 1.0,
+  "reachTimeout_ms": 300001
+ },
+ "seed": 0,
+ "targetOrder": [
+  0
+ ],
+ "targetPositions": {},
+ "taskStart": {
+  "perf": 829347.522742,
+  "wall_ms": 1795226198089.1438
+ },
+ "plannedDuration_ms": 315000,
+ "triggerCodes": {
+  "start": 0,
+  "rest": -999,
+  "trial": "trial*100 + target*10 + phase",
+  "idleTarget": 9,
+  "clenchPhase": 7,
+  "afterEnd": 0
+ },
+ "frameIntervals": {
+  "nFrames": 6749,
+  "median_ms": 15.938949945848435,
+  "p99_ms": 31.588099896907806,
+  "max_ms": 51.10820010304451
+ },
+ "frameLog": "cursor_subject0_free_cursor_log_2026-11-20_17-56-38.csv",
+ "trials": [],
+ "clicks": [
+  {
+   "t_perf": 829375.2291122,
+   "t_task_s": 27.706370200030506,
+   "t_wall_ms": 1795226225795.5125,
+   "device_ts_us": 1795226225920755.8,
+   "clench_p": 0.9999499320983887,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829377.5841079,
+   "t_task_s": 30.061365900095552,
+   "t_wall_ms": 1795226228150.5076,
+   "device_ts_us": 1795226228275132.8,
+   "clench_p": 0.9999898672103882,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829392.2653162,
+   "t_task_s": 44.74257420003414,
+   "t_wall_ms": 1795226242831.716,
+   "device_ts_us": 1795226242953263.0,
+   "clench_p": 0.94804847240448,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829399.6837646,
+   "t_task_s": 52.16102260001935,
+   "t_wall_ms": 1795226250250.1643,
+   "device_ts_us": 1795226250417900.0,
+   "clench_p": 0.9920489192008972,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829403.5800454,
+   "t_task_s": 56.05730340001173,
+   "t_wall_ms": 1795226254146.4453,
+   "device_ts_us": 1795226254275977.0,
+   "clench_p": 0.9996080994606018,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829405.6266465,
+   "t_task_s": 58.1039045000216,
+   "t_wall_ms": 1795226256193.0464,
+   "device_ts_us": 1795226256329768.0,
+   "clench_p": 0.9990668892860413,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829412.1993404,
+   "t_task_s": 64.67659840011038,
+   "t_wall_ms": 1795226262765.7405,
+   "device_ts_us": 1795226262943249.0,
+   "clench_p": 0.9997971653938293,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829423.9562985,
+   "t_task_s": 76.4335565000074,
+   "t_wall_ms": 1795226274522.6985,
+   "device_ts_us": 1795226274617488.0,
+   "clench_p": 0.9997490048408508,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829433.5403697,
+   "t_task_s": 86.01762769999914,
+   "t_wall_ms": 1795226284106.77,
+   "device_ts_us": 1795226284237714.0,
+   "clench_p": 0.9995569586753845,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829452.0237531,
+   "t_task_s": 104.5010111000156,
+   "t_wall_ms": 1795226302590.153,
+   "device_ts_us": 1795226302727297.2,
+   "clench_p": 0.9997161030769348,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  }
+ ],
+ "systemMouseEvents": [
+  {
+   "t_perf": 829362.5335792,
+   "t_task_s": 15.01083720009774,
+   "t_wall_ms": 1795226213099.9805,
+   "event": "engage",
+   "reason": "segment live",
+   "x": 1161,
+   "y": 767,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829375.2325494,
+   "t_task_s": 27.709807400009595,
+   "t_wall_ms": 1795226225798.9514,
+   "event": "click",
+   "x": 1364,
+   "y": 1565,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829377.5888624,
+   "t_task_s": 30.066120400093496,
+   "t_wall_ms": 1795226228155.2642,
+   "event": "click",
+   "x": 1379,
+   "y": 1171,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829392.2716136,
+   "t_task_s": 44.74887160002254,
+   "t_wall_ms": 1795226242838.0151,
+   "event": "click",
+   "x": 2174,
+   "y": 413,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829399.6838694,
+   "t_task_s": 52.16112740000244,
+   "t_wall_ms": 1795226250250.2693,
+   "event": "click",
+   "x": 2220,
+   "y": 793,
+   "blocked": true,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829403.5847551,
+   "t_task_s": 56.06201310001779,
+   "t_wall_ms": 1795226254151.1562,
+   "event": "click",
+   "x": 2174,
+   "y": 792,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829405.6272559,
+   "t_task_s": 58.10451390000526,
+   "t_wall_ms": 1795226256193.6567,
+   "event": "click",
+   "x": 2174,
+   "y": 792,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829412.2012745,
+   "t_task_s": 64.67853250005282,
+   "t_wall_ms": 1795226262767.6755,
+   "event": "click",
+   "x": 804,
+   "y": 912,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829423.9640168,
+   "t_task_s": 76.44127480010502,
+   "t_wall_ms": 1795226274530.4207,
+   "event": "click",
+   "x": 426,
+   "y": 1172,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829433.5436306,
+   "t_task_s": 86.02088860003278,
+   "t_wall_ms": 1795226284110.0327,
+   "event": "click",
+   "x": 827,
+   "y": 506,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829452.0255365,
+   "t_task_s": 104.50279450009111,
+   "t_wall_ms": 1795226302591.9375,
+   "event": "click",
+   "x": 2148,
+   "y": 105,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829454.5836681,
+   "t_task_s": 107.06092610000633,
+   "t_wall_ms": 1795226305150.0693,
+   "event": "disengage",
+   "reason": "mouse moved by hand",
+   "trial": 1,
+   "phase": 3
+  }
+ ],
+ "recordings": {
+  "TCP socket - port 3333": "C:/Users/MullerLab/Documents/biogui_cursor/Data/subject0_closed_loop/cursor_subject0_free"
+ },
+ "decoder": {
+  "file": "C:\\Users\\MullerLab\\Documents\\biogui_cursor\\models\\clench_subject0_2026-11-17_8targets_level_ratios_ll_ft_2026-11-20_17-26-25.pt",
+  "kind": "cnn",
+  "channels": [
+   0,
+   1,
+   3,
+   4,
+   5,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15
+  ],
+  "features": {
+   "fs": 1996.4735336605984,
+   "win_s": 0.2,
+   "step_s": 0.05,
+   "highpass_hz": 20.0,
+   "lowpass_hz": null,
+   "notch_hz": 60.0,
+   "n_harmonics": 8,
+   "level_tau_s": 30.0,
+   "fixed_level": 0.0545502,
+   "history": 0,
+   "log_inputs": true,
+   "ratios": true,
+   "level_input": true,
+   "bands": [],
+   "td_features": [
+    "ll"
+   ],
+   "input_mean": 0.0,
+   "input_std": 1.0
+  },
+  "trained_on": {
+   "finetuned_from": "clench_subject0_2026-11-17_8targets_level_ratios_ll.pt",
+   "base_training": {
+    "config": "d8_ol+cal_f-td_ll",
+    "session": "subject0_2026-11-17_16-07-15",
+    "extra_sessions": [
+     "subject0_2026-11-08_16-16-10",
+     "subject0_2026-11-08_16-35-47",
+     "subject0_2026-11-17_15-08-37"
+    ],
+    "epochs": 200,
+    "crop": 128,
+    "seed": 0,
+    "git_commit": "4675475",
+    "script": "analysis/eight_target.py save"
+   },
+   "calibration": "subject0/2026-11-20_17-26-25",
+   "trials": 16,
+   "epochs": 150,
+   "lr": 0.0003,
+   "crop": 128,
+   "seed": 0,
+   "git_commit": "d8fbfbc",
+   "check": {
+    "as is": {
+     "dir45": 95.26315789473684,
+     "dir22": 80.0,
+     "reach_trials": 87.5,
+     "click_hits": 16,
+     "clenches": 16,
+     "false_per_min": 0.0
+    },
+    "re-standardized": {
+     "dir45": 95.47368421052632,
+     "dir22": 74.0,
+     "reach_trials": 75.0,
+     "click_hits": 16,
+     "clenches": 16,
+     "false_per_min": 0.0
+    },
+    "fine-tuned": {
+     "dir45": 97.78947368421052,
+     "dir22": 90.0,
+     "reach_trials": 93.75,
+     "click_hits": 16,
+     "clenches": 16,
+     "false_per_min": 0.34512106132256926
+    }
+   }
+  }
+ },
+ "click": {
+  "threshold": 0.9,
+  "hold_ms": 100,
+  "hold_windows": 2,
+  "rearm_windows": 3
+ },
+ "segments": [
+  {
+   "index": 0,
+   "kind": "start",
+   "trial": 0,
+   "target": 0,
+   "phase": 0,
+   "trigger": 0,
+   "duration_ms": 15010,
+   "planned_start_perf": 829347.522742,
+   "planned_start_wall_ms": 1795226198089.1438,
+   "observed_start_perf": 829347.5245683,
+   "observed_start_wall_ms": 1795226198090.9688
+  },
+  {
+   "index": 1,
+   "kind": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3,
+   "trigger": 103,
+   "duration_ms": 0,
+   "planned_start_perf": 829362.532742,
+   "planned_start_wall_ms": 1795226213099.1438,
+   "observed_start_perf": 829362.5331973,
+   "observed_start_wall_ms": 1795226213099.5981
+  }
+ ]
+}
