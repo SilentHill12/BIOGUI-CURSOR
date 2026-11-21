@@ -1,0 +1,1168 @@
+{
+ "status": "stopped",
+ "endReason": "streaming stopped",
+ "config": {
+  "task": "free_cursor",
+  "duration_s": 300,
+  "cursorSize": 0.06,
+  "start_ms": 15000,
+  "source": "decoded",
+  "instruction": "Rest your tongue until the cursor appears. Then the decoder moves the mouse pointer. Esc: let go, M: take it again.",
+  "decoder": {
+   "fixedLevel": 0.0545502,
+   "path": "models/clench_subject0_2026-11-17_8targets_level_ratios_ft_2026-11-20_17-26-25.pt",
+   "gain": 1.5,
+   "deadZone": 0.1,
+   "smoothing": 1
+  },
+  "systemMouse": {
+   "enabled": true,
+   "clicks": true,
+   "speed_px_s": 800,
+   "takeover_px": 40,
+   "taskWindow": "small"
+  },
+  "frameRate_hz": 60,
+  "screen": null,
+  "fullScreen": false,
+  "windowSize": 700,
+  "stayOnTop": true,
+  "nTrials": 1,
+  "radius": 1.0,
+  "targetSize": 0.06,
+  "seed": null,
+  "rest_ms": 0,
+  "idleTrials": false,
+  "finetune": null,
+  "holdTolerance": 1.0,
+  "reachTimeout_ms": 300001
+ },
+ "seed": 0,
+ "targetOrder": [
+  0
+ ],
+ "targetPositions": {},
+ "taskStart": {
+  "perf": 828992.2302982,
+  "wall_ms": 1795225842796.7004
+ },
+ "plannedDuration_ms": 315000,
+ "triggerCodes": {
+  "start": 0,
+  "rest": -999,
+  "trial": "trial*100 + target*10 + phase",
+  "idleTarget": 9,
+  "clenchPhase": 7,
+  "afterEnd": 0
+ },
+ "frameIntervals": {
+  "nFrames": 18959,
+  "median_ms": 15.9228999982588,
+  "p99_ms": 31.75240010023117,
+  "max_ms": 52.59570002090186
+ },
+ "frameLog": "cursor_subject0_free_cursor_log_2026-11-20_17-50-42.csv",
+ "trials": [],
+ "clicks": [
+  {
+   "t_perf": 829024.9072937,
+   "t_task_s": 32.67699549999088,
+   "t_wall_ms": 1795225875473.6936,
+   "device_ts_us": 1795225875510809.2,
+   "clench_p": 0.8598330616950989,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829035.6596121,
+   "t_task_s": 43.42931389994919,
+   "t_wall_ms": 1795225886226.0127,
+   "device_ts_us": 1795225886228072.2,
+   "clench_p": 0.9999631643295288,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829037.6196129,
+   "t_task_s": 45.38931469991803,
+   "t_wall_ms": 1795225888186.013,
+   "device_ts_us": 1795225888231403.2,
+   "clench_p": 0.9999724626541138,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829041.6420486,
+   "t_task_s": 49.41175039997324,
+   "t_wall_ms": 1795225892208.4495,
+   "device_ts_us": 1795225892238175.2,
+   "clench_p": 0.9999916553497314,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829045.5380241,
+   "t_task_s": 53.30772589996923,
+   "t_wall_ms": 1795225896104.424,
+   "device_ts_us": 1795225896194887.2,
+   "clench_p": 0.9999996423721313,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829047.6466926,
+   "t_task_s": 55.41639439994469,
+   "t_wall_ms": 1795225898213.0923,
+   "device_ts_us": 1795225898298524.2,
+   "clench_p": 0.9999682903289795,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829049.1702441,
+   "t_task_s": 56.93994589999784,
+   "t_wall_ms": 1795225899736.644,
+   "device_ts_us": 1795225899751012.2,
+   "clench_p": 0.99998939037323,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829051.2550563,
+   "t_task_s": 59.02475809992757,
+   "t_wall_ms": 1795225901821.4563,
+   "device_ts_us": 1795225901904811.5,
+   "clench_p": 0.9999179840087891,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829051.855524,
+   "t_task_s": 59.62522579997312,
+   "t_wall_ms": 1795225902421.924,
+   "device_ts_us": 1795225902505876.2,
+   "clench_p": 0.9999942779541016,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829060.4721642,
+   "t_task_s": 68.24186599999666,
+   "t_wall_ms": 1795225911038.5642,
+   "device_ts_us": 1795225911071082.5,
+   "clench_p": 0.9999768733978271,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829073.7946192,
+   "t_task_s": 81.56432100001257,
+   "t_wall_ms": 1795225924361.0193,
+   "device_ts_us": 1795225924395643.0,
+   "clench_p": 0.9999986886978149,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829077.5985032,
+   "t_task_s": 85.36820499994792,
+   "t_wall_ms": 1795225928164.9028,
+   "device_ts_us": 1795225928252913.0,
+   "clench_p": 0.9999692440032959,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829079.8034732,
+   "t_task_s": 87.5731749999104,
+   "t_wall_ms": 1795225930369.8735,
+   "device_ts_us": 1795225930356877.0,
+   "clench_p": 0.9999562501907349,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829081.0335087,
+   "t_task_s": 88.80321049992926,
+   "t_wall_ms": 1795225931599.9087,
+   "device_ts_us": 1795225931659373.0,
+   "clench_p": 0.999854564666748,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829089.822789,
+   "t_task_s": 97.59249079995789,
+   "t_wall_ms": 1795225940389.1887,
+   "device_ts_us": 1795225940426157.0,
+   "clench_p": 0.9998619556427002,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829107.2504111,
+   "t_task_s": 115.02011289994698,
+   "t_wall_ms": 1795225957816.811,
+   "device_ts_us": 1795225957910622.0,
+   "clench_p": 0.849637508392334,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829107.7600864,
+   "t_task_s": 115.52978819992859,
+   "t_wall_ms": 1795225958326.4863,
+   "device_ts_us": 1795225958411641.0,
+   "clench_p": 0.8224143981933594,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829110.6616433,
+   "t_task_s": 118.43134509993251,
+   "t_wall_ms": 1795225961228.0432,
+   "device_ts_us": 1795225961267372.0,
+   "clench_p": 0.9962286949157715,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829121.8825866,
+   "t_task_s": 129.652288399986,
+   "t_wall_ms": 1795225972448.9866,
+   "device_ts_us": 1795225972540466.0,
+   "clench_p": 0.9981389045715332,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829128.2265229,
+   "t_task_s": 135.9962247000076,
+   "t_wall_ms": 1795225978792.9229,
+   "device_ts_us": 1795225978803219.0,
+   "clench_p": 0.9999966621398926,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829131.6075657,
+   "t_task_s": 139.37726749991998,
+   "t_wall_ms": 1795225982173.9658,
+   "device_ts_us": 1795225982260308.0,
+   "clench_p": 0.9993311166763306,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829148.7434015,
+   "t_task_s": 156.51310330000706,
+   "t_wall_ms": 1795225999309.8018,
+   "device_ts_us": 1795225999345804.0,
+   "clench_p": 0.9999978542327881,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829157.2589453,
+   "t_task_s": 165.02864709997084,
+   "t_wall_ms": 1795226007825.3452,
+   "device_ts_us": 1795226007913946.0,
+   "clench_p": 0.9999146461486816,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829169.9160561,
+   "t_task_s": 177.68575790000614,
+   "t_wall_ms": 1795226020482.4568,
+   "device_ts_us": 1795226020490892.0,
+   "clench_p": 0.9992567896842957,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829171.8051851,
+   "t_task_s": 179.57488689990714,
+   "t_wall_ms": 1795226022371.5852,
+   "device_ts_us": 1795226022445074.0,
+   "clench_p": 0.8913189172744751,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829184.3559049,
+   "t_task_s": 192.1256066999631,
+   "t_wall_ms": 1795226034922.305,
+   "device_ts_us": 1795226034972128.2,
+   "clench_p": 0.9998997449874878,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829185.367019,
+   "t_task_s": 193.1367207999574,
+   "t_wall_ms": 1795226035933.4187,
+   "device_ts_us": 1795226035974292.0,
+   "clench_p": 0.997564435005188,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829189.259726,
+   "t_task_s": 197.0294277999783,
+   "t_wall_ms": 1795226039826.126,
+   "device_ts_us": 1795226039832702.2,
+   "clench_p": 0.9856379628181458,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829195.2456821,
+   "t_task_s": 203.01538389991038,
+   "t_wall_ms": 1795226045812.0828,
+   "device_ts_us": 1795226045845953.2,
+   "clench_p": 0.9999406337738037,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829198.9912637,
+   "t_task_s": 206.76096549991053,
+   "t_wall_ms": 1795226049557.6633,
+   "device_ts_us": 1795226049604236.5,
+   "clench_p": 0.9999947547912598,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829207.2945285,
+   "t_task_s": 215.064230299904,
+   "t_wall_ms": 1795226057860.9285,
+   "device_ts_us": 1795226057922532.5,
+   "clench_p": 0.9999762773513794,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829223.1996301,
+   "t_task_s": 230.9693319000071,
+   "t_wall_ms": 1795226073766.03,
+   "device_ts_us": 1795226073858034.8,
+   "clench_p": 0.9979484677314758,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829234.9297587,
+   "t_task_s": 242.69946049991995,
+   "t_wall_ms": 1795226085496.1584,
+   "device_ts_us": 1795226085584430.8,
+   "clench_p": 0.999895453453064,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829237.3334944,
+   "t_task_s": 245.10319619998336,
+   "t_wall_ms": 1795226087899.8948,
+   "device_ts_us": 1795226087939792.8,
+   "clench_p": 0.9998878240585327,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829246.3974415,
+   "t_task_s": 254.16714329994284,
+   "t_wall_ms": 1795226096963.8413,
+   "device_ts_us": 1795226096960253.8,
+   "clench_p": 0.9999527931213379,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829248.6686091,
+   "t_task_s": 256.4383109000046,
+   "t_wall_ms": 1795226099235.0093,
+   "device_ts_us": 1795226099265479.8,
+   "clench_p": 0.9034648537635803,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829251.4789141,
+   "t_task_s": 259.24861589993816,
+   "t_wall_ms": 1795226102045.314,
+   "device_ts_us": 1795226102121980.8,
+   "clench_p": 0.9996163845062256,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829260.9882009,
+   "t_task_s": 268.75790269998834,
+   "t_wall_ms": 1795226111554.6008,
+   "device_ts_us": 1795226111643796.8,
+   "clench_p": 0.9998784065246582,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829273.120172,
+   "t_task_s": 280.88987379998434,
+   "t_wall_ms": 1795226123686.5723,
+   "device_ts_us": 1795226123721677.8,
+   "clench_p": 0.9992265701293945,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829276.921656,
+   "t_task_s": 284.6913577999221,
+   "t_wall_ms": 1795226127488.0557,
+   "device_ts_us": 1795226127580610.8,
+   "clench_p": 0.9999595880508423,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829288.2749528,
+   "t_task_s": 296.044654599973,
+   "t_wall_ms": 1795226138841.3528,
+   "device_ts_us": 1795226138857078.8,
+   "clench_p": 0.9999679327011108,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 829289.1003695,
+   "t_task_s": 296.8700712999562,
+   "t_wall_ms": 1795226139666.7695,
+   "device_ts_us": 1795226139709075.8,
+   "clench_p": 0.999983549118042,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  }
+ ],
+ "systemMouseEvents": [
+  {
+   "t_perf": 829007.2404128,
+   "t_task_s": 15.010114599950612,
+   "t_wall_ms": 1795225857806.8142,
+   "event": "engage",
+   "reason": "segment live",
+   "x": 1321,
+   "y": 682,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829024.9099826,
+   "t_task_s": 32.679684399976395,
+   "t_wall_ms": 1795225875476.3865,
+   "event": "click",
+   "x": 1322,
+   "y": 1599,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829035.6652516,
+   "t_task_s": 43.434953399933875,
+   "t_wall_ms": 1795225886231.6533,
+   "event": "click",
+   "x": 627,
+   "y": 5,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829037.6224401,
+   "t_task_s": 45.39214189990889,
+   "t_wall_ms": 1795225888188.8418,
+   "event": "click",
+   "x": 606,
+   "y": 40,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829041.6458916,
+   "t_task_s": 49.415593400015496,
+   "t_wall_ms": 1795225892212.2937,
+   "event": "click",
+   "x": 918,
+   "y": 406,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829045.542435,
+   "t_task_s": 53.31213679991197,
+   "t_wall_ms": 1795225896108.8362,
+   "event": "click",
+   "x": 1423,
+   "y": 380,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829047.6511246,
+   "t_task_s": 55.420826399931684,
+   "t_wall_ms": 1795225898217.5261,
+   "event": "click",
+   "x": 1464,
+   "y": 388,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829049.172135,
+   "t_task_s": 56.94183679996058,
+   "t_wall_ms": 1795225899738.5364,
+   "event": "click",
+   "x": 1464,
+   "y": 388,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829051.256795,
+   "t_task_s": 59.026496800011955,
+   "t_wall_ms": 1795225901823.196,
+   "event": "click",
+   "x": 1477,
+   "y": 394,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829051.8624321,
+   "t_task_s": 59.63213389995508,
+   "t_wall_ms": 1795225902428.8333,
+   "event": "click",
+   "x": 1477,
+   "y": 394,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829060.4734947,
+   "t_task_s": 68.24319649999961,
+   "t_wall_ms": 1795225911039.8962,
+   "event": "click",
+   "x": 1061,
+   "y": 395,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829073.7987548,
+   "t_task_s": 81.56845659995452,
+   "t_wall_ms": 1795225924365.1562,
+   "event": "click",
+   "x": 1263,
+   "y": 407,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829077.6043581,
+   "t_task_s": 85.37405989994295,
+   "t_wall_ms": 1795225928170.7598,
+   "event": "click",
+   "x": 1263,
+   "y": 407,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829079.8101655,
+   "t_task_s": 87.57986729999539,
+   "t_wall_ms": 1795225930376.567,
+   "event": "click",
+   "x": 1263,
+   "y": 407,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829081.0404751,
+   "t_task_s": 88.8101769000059,
+   "t_wall_ms": 1795225931606.879,
+   "event": "click",
+   "x": 1263,
+   "y": 407,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829089.8269529,
+   "t_task_s": 97.59665469999891,
+   "t_wall_ms": 1795225940393.354,
+   "event": "click",
+   "x": 1408,
+   "y": 1558,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829107.2541612,
+   "t_task_s": 115.02386299998034,
+   "t_wall_ms": 1795225957820.5623,
+   "event": "click",
+   "x": 480,
+   "y": 563,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829107.7609124,
+   "t_task_s": 115.53061419993173,
+   "t_wall_ms": 1795225958327.3135,
+   "event": "click",
+   "x": 480,
+   "y": 563,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829110.6662872,
+   "t_task_s": 118.4359889999032,
+   "t_wall_ms": 1795225961232.6907,
+   "event": "click",
+   "x": 557,
+   "y": 553,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829121.8882525,
+   "t_task_s": 129.65795429993887,
+   "t_wall_ms": 1795225972454.6536,
+   "event": "click",
+   "x": 480,
+   "y": 124,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829128.2330019,
+   "t_task_s": 136.0027036999818,
+   "t_wall_ms": 1795225978799.4033,
+   "event": "click",
+   "x": 1529,
+   "y": 1316,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829131.6142862,
+   "t_task_s": 139.38398799998686,
+   "t_wall_ms": 1795225982180.6902,
+   "event": "click",
+   "x": 1361,
+   "y": 1259,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829148.7449658,
+   "t_task_s": 156.51466759992763,
+   "t_wall_ms": 1795225999311.368,
+   "event": "click",
+   "x": 2165,
+   "y": 779,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829157.2646378,
+   "t_task_s": 165.03433960000984,
+   "t_wall_ms": 1795226007831.0388,
+   "event": "click",
+   "x": 803,
+   "y": 898,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829169.9176851,
+   "t_task_s": 177.6873868999537,
+   "t_wall_ms": 1795226020484.0867,
+   "event": "click",
+   "x": 772,
+   "y": 956,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829171.8082643,
+   "t_task_s": 179.5779660999542,
+   "t_wall_ms": 1795226022374.6665,
+   "event": "click",
+   "x": 772,
+   "y": 956,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829184.3576905,
+   "t_task_s": 192.12739229993895,
+   "t_wall_ms": 1795226034924.093,
+   "event": "click",
+   "x": 2170,
+   "y": 547,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829185.3675344,
+   "t_task_s": 193.1372361999238,
+   "t_wall_ms": 1795226035933.9355,
+   "event": "click",
+   "x": 2170,
+   "y": 547,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829189.2604126,
+   "t_task_s": 197.03011439996772,
+   "t_wall_ms": 1795226039826.814,
+   "event": "click",
+   "x": 2112,
+   "y": 553,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829195.2533745,
+   "t_task_s": 203.0230762999272,
+   "t_wall_ms": 1795226045819.777,
+   "event": "click",
+   "x": 2174,
+   "y": 579,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829198.9984772,
+   "t_task_s": 206.76817900000606,
+   "t_wall_ms": 1795226049564.8796,
+   "event": "click",
+   "x": 2166,
+   "y": 680,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829207.2996531,
+   "t_task_s": 215.0693548999261,
+   "t_wall_ms": 1795226057866.0547,
+   "event": "click",
+   "x": 2143,
+   "y": 143,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829223.2067575,
+   "t_task_s": 230.97645929991268,
+   "t_wall_ms": 1795226073773.1611,
+   "event": "click",
+   "x": 1818,
+   "y": 0,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829234.9321914,
+   "t_task_s": 242.7018931999337,
+   "t_wall_ms": 1795226085498.593,
+   "event": "click",
+   "x": 1353,
+   "y": 1583,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829237.337248,
+   "t_task_s": 245.10694979992695,
+   "t_wall_ms": 1795226087903.651,
+   "event": "click",
+   "x": 1399,
+   "y": 1167,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829246.397544,
+   "t_task_s": 254.16724579990841,
+   "t_wall_ms": 1795226096963.944,
+   "event": "click",
+   "x": 2218,
+   "y": 814,
+   "blocked": true,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829248.6757391,
+   "t_task_s": 256.44544089992996,
+   "t_wall_ms": 1795226099242.1448,
+   "event": "click",
+   "x": 2150,
+   "y": 818,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829251.4807124,
+   "t_task_s": 259.2504142000107,
+   "t_wall_ms": 1795226102047.114,
+   "event": "click",
+   "x": 2179,
+   "y": 660,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829260.9941656,
+   "t_task_s": 268.76386740000453,
+   "t_wall_ms": 1795226111560.5664,
+   "event": "click",
+   "x": 890,
+   "y": 1109,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829273.125564,
+   "t_task_s": 280.8952657999471,
+   "t_wall_ms": 1795226123691.965,
+   "event": "click",
+   "x": 2133,
+   "y": 117,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829276.9254837,
+   "t_task_s": 284.6951854999643,
+   "t_wall_ms": 1795226127491.886,
+   "event": "click",
+   "x": 1798,
+   "y": 17,
+   "blocked": false,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829288.2750831,
+   "t_task_s": 296.04478489991743,
+   "t_wall_ms": 1795226138841.4836,
+   "event": "click",
+   "x": 477,
+   "y": 117,
+   "blocked": true,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829289.1004656,
+   "t_task_s": 296.87016739998944,
+   "t_wall_ms": 1795226139666.8655,
+   "event": "click",
+   "x": 477,
+   "y": 117,
+   "blocked": true,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 829297.7335032,
+   "t_task_s": 305.50320499995723,
+   "t_wall_ms": 1795226148299.904,
+   "event": "disengage",
+   "reason": "mouse moved by hand",
+   "trial": 1,
+   "phase": 3
+  }
+ ],
+ "recordings": {
+  "TCP socket - port 3333": "C:/Users/MullerLab/Documents/biogui_cursor/Data/subject0_closed_loop/cursor_subject0_free"
+ },
+ "decoder": {
+  "file": "C:\\Users\\MullerLab\\Documents\\biogui_cursor\\models\\clench_subject0_2026-11-17_8targets_level_ratios_ft_2026-11-20_17-26-25.pt",
+  "kind": "cnn",
+  "channels": [
+   0,
+   1,
+   3,
+   4,
+   5,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15
+  ],
+  "features": {
+   "fs": 1996.4735336605984,
+   "win_s": 0.2,
+   "step_s": 0.05,
+   "highpass_hz": 20.0,
+   "lowpass_hz": null,
+   "notch_hz": 60.0,
+   "n_harmonics": 8,
+   "level_tau_s": 30.0,
+   "fixed_level": 0.0545502,
+   "history": 0,
+   "log_inputs": true,
+   "ratios": true,
+   "level_input": true,
+   "bands": [],
+   "td_features": [],
+   "input_mean": 0.0,
+   "input_std": 1.0
+  },
+  "trained_on": {
+   "finetuned_from": "clench_subject0_2026-11-17_8targets_level_ratios.pt",
+   "base_training": {
+    "session": "subject0_2026-11-17_16-07-15",
+    "blocks": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8
+    ],
+    "extra_sessions": [
+     "subject0_2026-11-08_16-16-10_aligned.npz",
+     "subject0_2026-11-08_16-35-47_aligned.npz"
+    ],
+    "epochs": 200,
+    "crop": 128,
+    "seed": 0,
+    "git_commit": "21ae11b",
+    "cv_scores": {
+     "clicks": {
+      "threshold": 0.8,
+      "hold_ms": null,
+      "hits": 64,
+      "bursts": 64,
+      "false": 1,
+      "false_per_min": 0.08509431286342391,
+      "latency_ms_median": 149.99999999997726,
+      "latency_ms_p90": 150.00000000009095,
+      "false_where": {
+       "move out": 1
+      }
+     },
+     "velocity": {
+      "vx": 0.8097416120144523,
+      "vy": 0.7910670726055945,
+      "speed": 0.7819772479348485,
+      "direction_cos_moving": 0.9219708924457597,
+      "direction_within_45deg_moving": 0.9412073490813648
+     }
+    }
+   },
+   "calibration": "subject0/2026-11-20_17-26-25",
+   "trials": 16,
+   "epochs": 150,
+   "lr": 0.0003,
+   "crop": 128,
+   "seed": 0,
+   "git_commit": "d8fbfbc",
+   "check": {
+    "as is": {
+     "dir45": 92.3157894736842,
+     "dir22": 74.94736842105263,
+     "reach_trials": 87.5,
+     "click_hits": 16,
+     "clenches": 16,
+     "false_per_min": 0.34512106132256926
+    },
+    "re-standardized": {
+     "dir45": 94.94736842105263,
+     "dir22": 75.1578947368421,
+     "reach_trials": 87.5,
+     "click_hits": 16,
+     "clenches": 16,
+     "false_per_min": 0.34512106132256926
+    },
+    "fine-tuned": {
+     "dir45": 96.63157894736842,
+     "dir22": 88.52631578947368,
+     "reach_trials": 100.0,
+     "click_hits": 16,
+     "clenches": 16,
+     "false_per_min": 0.34512106132256926
+    }
+   }
+  }
+ },
+ "click": {
+  "threshold": 0.8,
+  "hold_ms": 100,
+  "hold_windows": 2,
+  "rearm_windows": 3
+ },
+ "segments": [
+  {
+   "index": 0,
+   "kind": "start",
+   "trial": 0,
+   "target": 0,
+   "phase": 0,
+   "trigger": 0,
+   "duration_ms": 15010,
+   "planned_start_perf": 828992.2302982,
+   "planned_start_wall_ms": 1795225842796.7004,
+   "observed_start_perf": 828992.2321302,
+   "observed_start_wall_ms": 1795225842798.5305
+  },
+  {
+   "index": 1,
+   "kind": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3,
+   "trigger": 103,
+   "duration_ms": 0,
+   "planned_start_perf": 829007.2402982,
+   "planned_start_wall_ms": 1795225857806.7004,
+   "observed_start_perf": 829007.240061,
+   "observed_start_wall_ms": 1795225857806.4622
+  }
+ ]
+}
