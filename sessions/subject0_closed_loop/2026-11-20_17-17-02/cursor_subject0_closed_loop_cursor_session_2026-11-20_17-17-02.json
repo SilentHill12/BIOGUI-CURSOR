@@ -1,0 +1,621 @@
+{
+ "status": "stopped",
+ "endReason": "window closed",
+ "config": {
+  "task": "center_out_8",
+  "nTrials": 32,
+  "nTargets": 8,
+  "radius": 0.7,
+  "targetSize": 0.12,
+  "cursorSize": 0.06,
+  "phases_ms": {
+   "holdCenter": 1000,
+   "cue": 500,
+   "moveOut": 2000,
+   "holdTarget": 500,
+   "clench": 1500,
+   "moveBack": 2000,
+   "holdEnd": 500
+  },
+  "rest_ms": 2000,
+  "start_ms": 15000,
+  "seed": null,
+  "source": "decoded",
+  "instruction": "Rest your tongue until the trials start, then move the blue dot to the target. On CLENCH, clench your jaw until the word goes away.",
+  "decoder": {
+   "path": "models/gru_clench_subject0_lead_ft_2026-11-20_15-53-56.pt",
+   "gain": 1.0,
+   "deadZone": 0.1,
+   "smoothing": 1,
+   "fixedLevel": 0.0479706
+  },
+  "holdTolerance": 0.12,
+  "reachTimeout_ms": 8000,
+  "frameRate_hz": 60,
+  "screen": null,
+  "fullScreen": false,
+  "windowSize": 700,
+  "stayOnTop": true,
+  "idleTrials": false,
+  "finetune": null
+ },
+ "seed": 2209075101,
+ "targetOrder": [
+  6,
+  5,
+  8,
+  1,
+  7,
+  2,
+  4,
+  3,
+  8,
+  4,
+  5,
+  2,
+  7,
+  3,
+  1,
+  6,
+  4,
+  5,
+  2,
+  7,
+  1,
+  8,
+  3,
+  6,
+  5,
+  7,
+  3,
+  2,
+  8,
+  6,
+  4,
+  1
+ ],
+ "targetPositions": {
+  "1": [
+   0.7,
+   0.0
+  ],
+  "2": [
+   0.4949747468305833,
+   0.4949747468305833
+  ],
+  "3": [
+   0.0,
+   0.7
+  ],
+  "4": [
+   -0.4949747468305832,
+   0.4949747468305833
+  ],
+  "5": [
+   -0.7,
+   0.0
+  ],
+  "6": [
+   -0.49497474683058335,
+   -0.4949747468305832
+  ],
+  "7": [
+   0.0,
+   -0.7
+  ],
+  "8": [
+   0.4949747468305831,
+   -0.49497474683058335
+  ]
+ },
+ "taskStart": {
+  "perf": 826972.1850458,
+  "wall_ms": 1795223822751.448
+ },
+ "plannedDuration_ms": 64034,
+ "triggerCodes": {
+  "start": 0,
+  "rest": -999,
+  "trial": "trial*100 + target*10 + phase",
+  "idleTarget": 9,
+  "clenchPhase": 7,
+  "afterEnd": 0
+ },
+ "frameIntervals": {
+  "nFrames": 4482,
+  "median_ms": 15.927999978885055,
+  "p99_ms": 30.052000074647367,
+  "max_ms": 108.18750003818423
+ },
+ "frameLog": "cursor_subject0_closed_loop_cursor_log_2026-11-20_17-17-02.csv",
+ "trials": [
+  {
+   "trial": 1,
+   "target": 6,
+   "outcome": "hit",
+   "target_hit": true,
+   "returned": true,
+   "reach_ms": 1398,
+   "return_ms": 4864,
+   "end_ms": 25331
+  },
+  {
+   "trial": 2,
+   "target": 5,
+   "outcome": "timeout_return",
+   "target_hit": true,
+   "returned": false,
+   "reach_ms": 4799,
+   "return_ms": null,
+   "end_ms": 43667
+  },
+  {
+   "trial": 3,
+   "target": 8,
+   "outcome": "hit",
+   "target_hit": true,
+   "returned": true,
+   "reach_ms": 5427,
+   "return_ms": 5349,
+   "end_ms": 60506
+  }
+ ],
+ "clicks": [
+  {
+   "t_perf": 826990.7499935,
+   "t_task_s": 18.56494769989513,
+   "t_wall_ms": 1795223841316.3933,
+   "device_ts_us": 1795223841375014.0,
+   "clench_p": 0.9995337724685669,
+   "segment": "trial",
+   "trial": 1,
+   "target": 6,
+   "phase": 7
+  },
+  {
+   "t_perf": 827007.0713003,
+   "t_task_s": 34.88625449989922,
+   "t_wall_ms": 1795223857637.7002,
+   "device_ts_us": 1795223857757989.0,
+   "clench_p": 0.9987655878067017,
+   "segment": "trial",
+   "trial": 2,
+   "target": 5,
+   "phase": 7
+  },
+  {
+   "t_perf": 827025.9060216,
+   "t_task_s": 53.7209757999517,
+   "t_wall_ms": 1795223876472.4214,
+   "device_ts_us": 1795223876597417.0,
+   "clench_p": 0.9999724626541138,
+   "segment": "trial",
+   "trial": 3,
+   "target": 8,
+   "phase": 7
+  }
+ ],
+ "recordings": {
+  "TCP socket - port 3333": "C:/Users/MullerLab/Documents/biogui_cursor/Data/subject0_closed_loop/cursor_subject0_closed_loop"
+ },
+ "decoder": {
+  "file": "C:\\Users\\MullerLab\\Documents\\biogui_cursor\\models\\gru_clench_subject0_lead_ft_2026-11-20_15-53-56.pt",
+  "kind": "rnn",
+  "channels": [
+   0,
+   1,
+   3,
+   4,
+   5,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15
+  ],
+  "features": {
+   "fs": 1996.2644598560084,
+   "win_s": 0.2,
+   "step_s": 0.05,
+   "highpass_hz": 20.0,
+   "lowpass_hz": null,
+   "notch_hz": 60.0,
+   "n_harmonics": 8,
+   "level_tau_s": 30.0,
+   "fixed_level": 0.0479706,
+   "history": 0,
+   "log_inputs": true,
+   "ratios": true,
+   "level_input": true,
+   "bands": [],
+   "td_features": [],
+   "input_mean": 0.0,
+   "input_std": 1.0
+  },
+  "trained_on": {
+   "config": "g_best_lead",
+   "recipe": {
+    "loss": "dir",
+    "closed": "stage",
+    "shuffle": 0.5,
+    "lead": 1
+   },
+   "sessions": [
+    "subject0_2026-11-08_16-16-10",
+    "subject0_2026-11-08_16-35-47",
+    "subject0_2026-11-17_15-08-37",
+    "subject0_2026-11-17_16-07-15",
+    "sessions/subject0_closed_loop/2026-11-17_15-44-42"
+   ],
+   "finetuned_on": "subject0_2026-11-20_15-53-56",
+   "pretrained_from": "models/gru_clench_subject0_lead_pretrained.pt",
+   "epochs": 150,
+   "stage_epochs": 60,
+   "seed": 0,
+   "git_commit": "d8fbfbc",
+   "script": "analysis/rnn_direction.py save"
+  }
+ },
+ "click": {
+  "threshold": 0.9,
+  "hold_ms": 100,
+  "hold_windows": 2,
+  "rearm_windows": 3
+ },
+ "segments": [
+  {
+   "index": 0,
+   "kind": "start",
+   "trial": 0,
+   "target": 0,
+   "phase": 0,
+   "trigger": 0,
+   "duration_ms": 15011,
+   "planned_start_perf": 826972.1850458,
+   "planned_start_wall_ms": 1795223822751.448,
+   "observed_start_perf": 826972.1869273,
+   "observed_start_wall_ms": 1795223822753.3276
+  },
+  {
+   "index": 1,
+   "kind": "trial",
+   "trial": 1,
+   "target": 6,
+   "phase": 1,
+   "trigger": 161,
+   "duration_ms": 1007,
+   "planned_start_perf": 826987.1960458001,
+   "planned_start_wall_ms": 1795223837762.448,
+   "observed_start_perf": 826987.1956982,
+   "observed_start_wall_ms": 1795223837762.099
+  },
+  {
+   "index": 2,
+   "kind": "trial",
+   "trial": 1,
+   "target": 6,
+   "phase": 2,
+   "trigger": 162,
+   "duration_ms": 512,
+   "planned_start_perf": 826988.2030458001,
+   "planned_start_wall_ms": 1795223838769.448,
+   "observed_start_perf": 826988.2035179,
+   "observed_start_wall_ms": 1795223838769.9187
+  },
+  {
+   "index": 3,
+   "kind": "trial",
+   "trial": 1,
+   "target": 6,
+   "phase": 3,
+   "trigger": 163,
+   "duration_ms": 1398,
+   "planned_start_perf": 826988.7150458001,
+   "planned_start_wall_ms": 1795223839281.448,
+   "observed_start_perf": 826988.7153787,
+   "observed_start_wall_ms": 1795223839281.7795
+  },
+  {
+   "index": 4,
+   "kind": "trial",
+   "trial": 1,
+   "target": 6,
+   "phase": 4,
+   "trigger": 164,
+   "duration_ms": 521,
+   "planned_start_perf": 826990.1130458,
+   "planned_start_wall_ms": 1795223840679.448,
+   "observed_start_perf": 826990.1134199,
+   "observed_start_wall_ms": 1795223840679.8203
+  },
+  {
+   "index": 5,
+   "kind": "trial",
+   "trial": 1,
+   "target": 6,
+   "phase": 7,
+   "trigger": 167,
+   "duration_ms": 1505,
+   "planned_start_perf": 826990.6340458001,
+   "planned_start_wall_ms": 1795223841200.448,
+   "observed_start_perf": 826990.6336422,
+   "observed_start_wall_ms": 1795223841200.0427
+  },
+  {
+   "index": 6,
+   "kind": "trial",
+   "trial": 1,
+   "target": 6,
+   "phase": 5,
+   "trigger": 165,
+   "duration_ms": 4864,
+   "planned_start_perf": 826992.1390458001,
+   "planned_start_wall_ms": 1795223842705.448,
+   "observed_start_perf": 826992.1391127,
+   "observed_start_wall_ms": 1795223842705.5132
+  },
+  {
+   "index": 7,
+   "kind": "trial",
+   "trial": 1,
+   "target": 6,
+   "phase": 6,
+   "trigger": 166,
+   "duration_ms": 513,
+   "planned_start_perf": 826997.0030458,
+   "planned_start_wall_ms": 1795223847569.448,
+   "observed_start_perf": 826997.0031621,
+   "observed_start_wall_ms": 1795223847569.5632
+  },
+  {
+   "index": 8,
+   "kind": "rest",
+   "trial": 0,
+   "target": 0,
+   "phase": 0,
+   "trigger": -999,
+   "duration_ms": 2000,
+   "planned_start_perf": 826997.5160458001,
+   "planned_start_wall_ms": 1795223848082.448,
+   "observed_start_perf": 826997.5156505,
+   "observed_start_wall_ms": 1795223848082.0513
+  },
+  {
+   "index": 9,
+   "kind": "trial",
+   "trial": 2,
+   "target": 5,
+   "phase": 1,
+   "trigger": 251,
+   "duration_ms": 1007,
+   "planned_start_perf": 826999.5160458001,
+   "planned_start_wall_ms": 1795223850082.448,
+   "observed_start_perf": 826999.5157679,
+   "observed_start_wall_ms": 1795223850082.169
+  },
+  {
+   "index": 10,
+   "kind": "trial",
+   "trial": 2,
+   "target": 5,
+   "phase": 2,
+   "trigger": 252,
+   "duration_ms": 512,
+   "planned_start_perf": 827000.5230458,
+   "planned_start_wall_ms": 1795223851089.448,
+   "observed_start_perf": 827000.5230529,
+   "observed_start_wall_ms": 1795223851089.4539
+  },
+  {
+   "index": 11,
+   "kind": "trial",
+   "trial": 2,
+   "target": 5,
+   "phase": 3,
+   "trigger": 253,
+   "duration_ms": 4800,
+   "planned_start_perf": 827001.0350458,
+   "planned_start_wall_ms": 1795223851601.448,
+   "observed_start_perf": 827001.0355294,
+   "observed_start_wall_ms": 1795223851601.9302
+  },
+  {
+   "index": 12,
+   "kind": "trial",
+   "trial": 2,
+   "target": 5,
+   "phase": 4,
+   "trigger": 254,
+   "duration_ms": 513,
+   "planned_start_perf": 827005.8350458001,
+   "planned_start_wall_ms": 1795223856401.448,
+   "observed_start_perf": 827005.8349887,
+   "observed_start_wall_ms": 1795223856401.3894
+  },
+  {
+   "index": 13,
+   "kind": "trial",
+   "trial": 2,
+   "target": 5,
+   "phase": 7,
+   "trigger": 257,
+   "duration_ms": 1503,
+   "planned_start_perf": 827006.3480458,
+   "planned_start_wall_ms": 1795223856914.448,
+   "observed_start_perf": 827006.3477501,
+   "observed_start_wall_ms": 1795223856914.151
+  },
+  {
+   "index": 14,
+   "kind": "trial",
+   "trial": 2,
+   "target": 5,
+   "phase": 5,
+   "trigger": 255,
+   "duration_ms": 8001,
+   "planned_start_perf": 827007.8510458,
+   "planned_start_wall_ms": 1795223858417.448,
+   "observed_start_perf": 827007.8514899,
+   "observed_start_wall_ms": 1795223858417.8906
+  },
+  {
+   "index": 15,
+   "kind": "rest",
+   "trial": 0,
+   "target": 0,
+   "phase": 0,
+   "trigger": -999,
+   "duration_ms": 2018,
+   "planned_start_perf": 827015.8520458001,
+   "planned_start_wall_ms": 1795223866418.448,
+   "observed_start_perf": 827015.8517161,
+   "observed_start_wall_ms": 1795223866418.117
+  },
+  {
+   "index": 16,
+   "kind": "trial",
+   "trial": 3,
+   "target": 8,
+   "phase": 1,
+   "trigger": 381,
+   "duration_ms": 1010,
+   "planned_start_perf": 827017.8700458001,
+   "planned_start_wall_ms": 1795223868436.448,
+   "observed_start_perf": 827017.8704541,
+   "observed_start_wall_ms": 1795223868436.8545
+  },
+  {
+   "index": 17,
+   "kind": "trial",
+   "trial": 3,
+   "target": 8,
+   "phase": 2,
+   "trigger": 382,
+   "duration_ms": 508,
+   "planned_start_perf": 827018.8800458,
+   "planned_start_wall_ms": 1795223869446.448,
+   "observed_start_perf": 827018.8799344,
+   "observed_start_wall_ms": 1795223869446.3354
+  },
+  {
+   "index": 18,
+   "kind": "trial",
+   "trial": 3,
+   "target": 8,
+   "phase": 3,
+   "trigger": 383,
+   "duration_ms": 5426,
+   "planned_start_perf": 827019.3880458,
+   "planned_start_wall_ms": 1795223869954.448,
+   "observed_start_perf": 827019.3875792,
+   "observed_start_wall_ms": 1795223869953.98
+  },
+  {
+   "index": 19,
+   "kind": "trial",
+   "trial": 3,
+   "target": 8,
+   "phase": 4,
+   "trigger": 384,
+   "duration_ms": 510,
+   "planned_start_perf": 827024.8140458,
+   "planned_start_wall_ms": 1795223875380.448,
+   "observed_start_perf": 827024.8144596,
+   "observed_start_wall_ms": 1795223875380.8596
+  },
+  {
+   "index": 20,
+   "kind": "trial",
+   "trial": 3,
+   "target": 8,
+   "phase": 7,
+   "trigger": 387,
+   "duration_ms": 1504,
+   "planned_start_perf": 827025.3240458,
+   "planned_start_wall_ms": 1795223875890.448,
+   "observed_start_perf": 827025.3236757,
+   "observed_start_wall_ms": 1795223875890.0764
+  },
+  {
+   "index": 21,
+   "kind": "trial",
+   "trial": 3,
+   "target": 8,
+   "phase": 5,
+   "trigger": 385,
+   "duration_ms": 5349,
+   "planned_start_perf": 827026.8280458001,
+   "planned_start_wall_ms": 1795223877394.448,
+   "observed_start_perf": 827026.8276451,
+   "observed_start_wall_ms": 1795223877394.0457
+  },
+  {
+   "index": 22,
+   "kind": "trial",
+   "trial": 3,
+   "target": 8,
+   "phase": 6,
+   "trigger": 386,
+   "duration_ms": 514,
+   "planned_start_perf": 827032.1770458,
+   "planned_start_wall_ms": 1795223882743.448,
+   "observed_start_perf": 827032.1766941,
+   "observed_start_wall_ms": 1795223882743.0947
+  },
+  {
+   "index": 23,
+   "kind": "rest",
+   "trial": 0,
+   "target": 0,
+   "phase": 0,
+   "trigger": -999,
+   "duration_ms": 2008,
+   "planned_start_perf": 827032.6910458001,
+   "planned_start_wall_ms": 1795223883257.448,
+   "observed_start_perf": 827032.6911095,
+   "observed_start_wall_ms": 1795223883257.51
+  },
+  {
+   "index": 24,
+   "kind": "trial",
+   "trial": 4,
+   "target": 1,
+   "phase": 1,
+   "trigger": 411,
+   "duration_ms": 1008,
+   "planned_start_perf": 827034.6990458,
+   "planned_start_wall_ms": 1795223885265.448,
+   "observed_start_perf": 827034.6993894,
+   "observed_start_wall_ms": 1795223885265.7903
+  },
+  {
+   "index": 25,
+   "kind": "trial",
+   "trial": 4,
+   "target": 1,
+   "phase": 2,
+   "trigger": 412,
+   "duration_ms": 512,
+   "planned_start_perf": 827035.7070458,
+   "planned_start_wall_ms": 1795223886273.448,
+   "observed_start_perf": 827035.7072665,
+   "observed_start_wall_ms": 1795223886273.668
+  },
+  {
+   "index": 26,
+   "kind": "trial",
+   "trial": 4,
+   "target": 1,
+   "phase": 3,
+   "trigger": 413,
+   "duration_ms": 0,
+   "planned_start_perf": 827036.2190458,
+   "planned_start_wall_ms": 1795223886785.448,
+   "observed_start_perf": 827036.2195295,
+   "observed_start_wall_ms": 1795223886785.9304
+  }
+ ]
+}
