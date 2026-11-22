@@ -13,7 +13,10 @@ The calibration is an open-loop (scripted) session, e.g. configs/center_out_4_ca
    other block(s) and score this one, next to the model as is and with re-standardized
    inputs only. Printed, not used for any choice;
 3. fine-tune on all trial windows and save models/<model>_ft_<stamp>.pt;
-4. set the decoder path in --config (only that line changes), unless --no-config.
+4. set the decoder path in --config (only that line changes), unless --no-config. A config that
+   holds the level fixed (has "decoder.fixedLevel") also gets this calibration's level
+   (tools/calibration_level.py), and so does an --also config; a latent Kalman filter is then
+   fitted with that level too.
 
 Fine-tuning re-standardizes the inputs with the calibration's per-channel mean and SD
 and trains all weights (analysis/decoder_quickstart.finetuneCnn), with the model's own
@@ -273,17 +276,27 @@ def setConfigChecked(configPath: str, modelPath: str) -> None:
         sys.exit(f"{configPath} with {modelPath} does not load ({e}); restored {old}")
 
 
-def recalibrateOther(kind: str, base: str, cnn: str, folder: str, stamp: str) -> str:
+def hasFixedLevel(configPath: str) -> bool:
+    """True if the closed-loop config holds the level fixed (has decoder.fixedLevel)."""
+    path = REPO / configPath if not os.path.isabs(configPath) else Path(configPath)
+    return "fixedLevel" in json.loads(path.read_text(encoding="utf-8-sig")).get("decoder", {})
+
+
+def recalibrateOther(kind: str, base: str, cnn: str, folder: str, stamp: str, fixedLevel: float | None = None) -> str:
     """
     Recalibrate a non-CNN decoder on the calibration; returns the new file (relative to the repository).
-    latent_kalman: Kalman filter on the fine-tuned CNN's hidden layer (tools/train_latent_kalman.py).
+    latent_kalman: Kalman filter on the fine-tuned CNN's hidden layer (tools/train_latent_kalman.py), with the
+    level held at `fixedLevel` if given.
     linear / kalman: the decoder retrained on its own training sessions plus the calibration, with its
     own choices (ridge features, Kalman memory), no cross-validation (tools/train_linear_decoders.py).
     """
     if kind == "latent_kalman":
         out = (REPO / cnn).with_name(Path(cnn).stem + "_lkf.pt")
-        run([sys.executable, str(REPO / "tools" / "train_latent_kalman.py"), str(REPO / cnn), folder, "--out", str(out)])
-        return out.relative_to(REPO).as_posix()
+        cmd = [sys.executable, str(REPO / "tools" / "train_latent_kalman.py"), str(REPO / cnn), folder, "--out", str(out)]
+        if fixedLevel is not None:
+            cmd += ["--fixed-level", f"{fixedLevel:.6g}"]
+        run(cmd)
+        return out.relative_to(REPO).as_posix() if out.resolve().is_relative_to(REPO) else out.as_posix()
     bundle = json.loads((REPO / base if not os.path.isabs(base) else Path(base)).read_text(encoding="utf-8"))
     t = bundle["trained_on"]
     folders = [sessionFolder(n) for n in t["sessions"]]
@@ -346,6 +359,14 @@ def main() -> None:
     rel = out.relative_to(REPO).as_posix() if out.is_relative_to(REPO) else out.as_posix()
     print(f"saved {rel} (fine-tuned {epochs} epochs on {nTrials} trials)")
 
+    # Configs that hold the level fixed ("decoder.fixedLevel") get this calibration's level
+    level = None
+    if any(c and hasFixedLevel(c) for c in [args.config] + [a[2] for a in args.also]):
+        from calibration_level import calibrationLevel
+        level, series = calibrationLevel(folder, str(out))
+        print(f"fixed level {level:.6g} (calibration trial windows 10-90%: "
+              f"{np.percentile(series, 10):.4g}-{np.percentile(series, 90):.4g})", flush=True)
+
     if args.config:
         old = setConfigModel(args.config, rel)
         from biogui.modules.center_out.config import loadCenterOutConfig
@@ -357,9 +378,17 @@ def main() -> None:
         path = cfg["decoder"]["path"]
         loadDecoder(path if os.path.isabs(path) else str(REPO / path))
         print(f"{args.config}: decoder {old} -> {rel}")
+        if level is not None and hasFixedLevel(args.config):
+            from calibration_level import setFixedLevel
+            setFixedLevel(args.config, level)
+            print(f"{args.config}: decoder.fixedLevel -> {level:.6g}", flush=True)
 
     for kind, base, config in args.also:
-        new = recalibrateOther(kind, base, rel, folder, stamp)
+        fixed = level if hasFixedLevel(config) else None
+        new = recalibrateOther(kind, base, rel, folder, stamp, fixed)
+        if fixed is not None:
+            from calibration_level import setFixedLevel
+            setFixedLevel(config, fixed)
         setConfigChecked(config, new)
         print(f"also saved {new} ({kind}) -> {config}", flush=True)
 

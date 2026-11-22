@@ -43,12 +43,13 @@ from analysis.kalman import fit_kalman, is_closed_loop, latent_states, refit_ses
 from analysis.live_envelopes import checkpoint_envelopes  # noqa: E402
 from analysis.protocol import DEFAULT_LAGS_MS, choose_lag, lag_labels  # noqa: E402
 from analysis.velocity_models import HISTORY, stack_history  # noqa: E402
-from biogui.modules.center_out.decoder import CnnDecoder, _KalmanFilter  # noqa: E402
+from biogui.modules.center_out.decoder import CnnDecoder, RnnDecoder, _KalmanFilter  # noqa: E402
 
 TAUS = [0.1, 0.2, 0.4]
 
 
-def load_closed(folder: Path, model, ckpt: dict, checkpoint: str, fixed_level: float | None = None) -> dict:
+def load_closed(folder: Path, model, ckpt: dict, checkpoint: str, fixed_level: float | None = None,
+                drop_slow_s: float | None = None) -> dict:
     """The checkpoint's live inputs on a closed-loop session's logged windows, its hidden layer, and ReFIT labels."""
     import csv
     from biogui.modules.center_out.decoder import loadDecoder
@@ -70,13 +71,25 @@ def load_closed(folder: Path, model, ckpt: dict, checkpoint: str, fixed_level: f
                 got[round(w.device_ts_us)] = w.x
     X = np.array([got[wall2ts[w]] for w in c["wall"]], dtype=np.float64)
     h, v = latent_states(model, ckpt, X)
+    use = c["mv"].astype(bool)
+    dropped = []
+    if drop_slow_s is not None:  # ReFIT assumes the subject aimed at the goal; slow segments often did not
+        session = json.loads(next(folder.glob("*_cursor_session_*.json")).read_text(encoding="utf-8"))
+        for i, t in enumerate(session["trials"], start=1):
+            for phase, key in ((3, "reach_ms"), (5, "return_ms")):
+                ms = t.get(key)
+                if ms is None or ms > drop_slow_s * 1000:  # None: timed out
+                    use &= ~((c["trial"] == i) & (c["phase"] == phase))
+                    dropped.append(f"{i}{'out' if phase == 3 else 'back'}")
+        print(f"  {folder.name}: left out slow (> {drop_slow_s:g} s) segments: {', '.join(dropped) or 'none'}", flush=True)
     return dict(name=f"{folder.parent.name}_{folder.name}", h=h, cnn=v, Y=c["Yrefit"].astype(np.float64), lag="ReFIT",
-                use=c["mv"].astype(bool), block=c["seg"])
+                use=use, block=c["seg"], dropped=dropped)
 
 
-def load_session(folder: Path, model, ckpt: dict, checkpoint: str, fixed_level: float | None = None) -> dict:
+def load_session(folder: Path, model, ckpt: dict, checkpoint: str, fixed_level: float | None = None,
+                 drop_slow_s: float | None = None) -> dict:
     if is_closed_loop(folder):
-        return load_closed(folder, model, ckpt, checkpoint, fixed_level)
+        return load_closed(folder, model, ckpt, checkpoint, fixed_level, drop_slow_s)
     subject, stamp = folder.parent.name, folder.name
     aligned = REPO / "Data" / "aligned" / f"{subject}_{stamp}_aligned.npz"
     if not aligned.exists():
@@ -96,7 +109,7 @@ def load_session(folder: Path, model, ckpt: dict, checkpoint: str, fixed_level: 
     return dict(name=f"{subject}_{stamp}", h=h, cnn=v, Y=Ys[lag], lag=lag, use=use, block=block)
 
 
-def held_out(sessions, tau):
+def held_out(sessions, tau, dt=0.05):
     """Leave-one-block-out: Kalman filter on h vs the CNN output, pooled over held-out trial windows."""
     Y, P, Pc = [], [], []
     for i, s in enumerate(sessions):
@@ -105,7 +118,7 @@ def held_out(sessions, tau):
             rows = [x["use"] & ~held if j == i else x["use"] for j, x in enumerate(sessions)]
             H = np.vstack([x["h"][r] for x, r in zip(sessions, rows)])
             V = np.vstack([x["Y"][r] for x, r in zip(sessions, rows)])
-            kf = _KalmanFilter(fit_kalman(H, V, tau_s=tau))
+            kf = _KalmanFilter(fit_kalman(H, V, tau_s=tau, dt=dt))
             out = np.array([kf.step(z) for z in s["h"][held]])
             m = s["use"][held]
             Y.append(s["Y"][held][m])
@@ -133,14 +146,17 @@ def main() -> None:
     ap.add_argument("--fixed-level", type=float, help="build every session's features with the level held here "
                     "(raw RMS), as a closed loop with decoder.fixedLevel (tools/calibration_level.py); default: the "
                     "30 s running level")
+    ap.add_argument("--drop-slow", type=float, metavar="S", help="closed-loop sessions: leave out of the fit "
+                    "each reach or return that took longer than S seconds or timed out (ReFIT labels assume the "
+                    "subject aimed at the goal, which slow segments often did not)")
     args = ap.parse_args()
 
     ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     ckpt.pop("kalman", None)
-    model = CnnDecoder(ckpt).model
+    model = (RnnDecoder if "rnn_config" in ckpt else CnnDecoder)(ckpt).model  # a GRU: the filter observes its output y
     sessions = []
     for f in args.sessions:
-        s = load_session(Path(f).resolve(), model, ckpt, args.checkpoint, args.fixed_level)
+        s = load_session(Path(f).resolve(), model, ckpt, args.checkpoint, args.fixed_level, args.drop_slow)
         sessions.append(s)
         labels = "ReFIT intended velocity" if s["lag"] == "ReFIT" else f"lag {s['lag']} ms"
         print(f"{s['name']}: {s['use'].sum()} labelled windows, {labels}, {s['block'].max() + 1} blocks", flush=True)
@@ -148,7 +164,7 @@ def main() -> None:
     print("\nheld-out blocks (leave-one-block-out over the given sessions):")
     scores = {}
     for tau in TAUS:
-        Y, P, Pc = held_out(sessions, tau)
+        Y, P, Pc = held_out(sessions, tau, ckpt["features"]["step_s"])
         scores[tau] = float(np.mean(r2(Y, P)))
         print(f"  Kalman on h, tau {tau} s: {describe(Y, P)}")
     print(f"  the CNN's own output:   {describe(Y, Pc)}")
@@ -158,7 +174,8 @@ def main() -> None:
     V = np.vstack([s["Y"][s["use"]] for s in sessions])
     kalman = fit_kalman(H, V, tau_s=tau, dt=ckpt["features"]["step_s"])
     kalman["fitted_on"] = {"sessions": [s["name"] for s in sessions], "lags_ms": [s["lag"] for s in sessions],
-                           "held_out_mean_r2": scores, "fixed_level": args.fixed_level}
+                           "held_out_mean_r2": scores, "fixed_level": args.fixed_level,
+                           "drop_slow_s": args.drop_slow, "dropped": {s["name"]: s.get("dropped", []) for s in sessions}}
     out = args.out or str(Path(args.checkpoint).with_suffix("")) + "_lkf.pt"
     torch.save({**ckpt, "kalman": kalman}, out)
     print(f"\nwrote {out} (tau {tau} s)")
