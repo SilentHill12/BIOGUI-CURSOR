@@ -1,0 +1,28 @@
+{
+  "task": "center_out_8",
+  "nTrials": 16,
+  "nTargets": 8,
+  "radius": 0.7,
+  "targetSize": 0.12,
+  "cursorSize": 0.06,
+  "phases_ms": {
+    "holdCenter": 1000,
+    "cue": 500,
+    "moveOut": 2000,
+    "holdTarget": 1000,
+    "clench": 1500,
+    "moveBack": 2000,
+    "holdEnd": 1000
+  },
+  "idleTrials": false,
+  "rest_ms": 2000,
+  "start_ms": 10000,
+  "seed": null,
+  "source": "scripted",
+  "instruction": "Calibration. Follow the blue dot with your tongue tip. On CLENCH, clench your jaw until the word goes away.",
+  "finetune": {
+    "subject": "subject0",
+    "from": "models/clench_subject0_2026-11-17_8targets_level_ratios_ll.pt",
+    "closedLoopConfig": "configs/center_out_8_closed_loop_clench_subject0_ll.json"
+  }
+}
