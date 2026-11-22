@@ -112,6 +112,9 @@ for arch, dil in (("d8", D8), ("d32", D32)):
     for feat in FEATS:
         if feat != "base":
             CONFIGS[f"{arch}_ol+cal+cl4_f-{feat}"] = (FEAT_TSET, {"dilations": dil}, {"feat": feat})
+# line length without closed-loop training data (the old model's data, with and without the 11-17 calibration)
+CONFIGS["d8_ol_f-td_ll"] = (["ol4a", "ol4b"], {"dilations": D8}, {"feat": "td_ll"})
+CONFIGS["d8_ol+cal_f-td_ll"] = (["ol4a", "ol4b", "cal4"], {"dilations": D8}, {"feat": "td_ll"})
 if SUBJECT == "subject2":
     CAL, CL = ["cal_a", "cal_b", "cal_c"], ["cl_a", "cl_b"]
     FEAT_TSET = CAL + CL
