@@ -79,6 +79,9 @@ from __future__ import annotations
 import json
 import re
 
+from .pointer_assist import DOCK_EDGES, DOCK_MODES
+from .system_mouse import SYSTEM_MOUSE_DEFAULTS, TASK_WINDOW_MODES
+
 PHASE_KEYS = ("holdCenter", "cue", "moveOut", "holdTarget", "moveBack", "holdEnd")
 CLENCH_KEY = "clench"
 
@@ -118,6 +121,12 @@ _PURSUIT_REQUIRED = {"task", "nTrials", "radius", "targetSize", "cursorSize", "p
 _PURSUIT_OPTIONAL = {"instruction": "", "frameRate_hz": 60, "screen": None, "fullScreen": False, "windowSize": 700,
                      "stayOnTop": True, "minDistance": 0.3}
 PURSUIT_PHASE_KEYS = ("holdTarget", CLENCH_KEY)
+
+# Free cursor (pursuit.FreeCursorStateMachine): closed loop only, no targets, for trying and tuning a decoder
+FREE_TASK = "free_cursor"
+_FREE_REQUIRED = {"task", "duration_s", "cursorSize", "start_ms", "source", "decoder"}
+_FREE_OPTIONAL = {"instruction": "", "frameRate_hz": 60, "screen": None, "fullScreen": False, "windowSize": 700,
+                  "stayOnTop": True, "systemMouse": None}
 FINETUNE_KEYS = {"subject", "from", "closedLoopConfig"}
 FINETUNE_DECODER_KINDS = {"latent_kalman", "linear", "kalman"}
 DECODER_KEYS = {"path", "gain", "deadZone", "smoothing"}
@@ -146,6 +155,8 @@ def validateCenterOutConfig(config: dict) -> tuple[dict | None, str]:
         return None, "The configuration must be a JSON object."
     if config.get("task") == PURSUIT_TASK:
         return _validatePursuit(config)
+    if config.get("task") == FREE_TASK:
+        return _validateFree(config)
 
     provided = set(config.keys())
     missing = _REQUIRED - provided
@@ -326,6 +337,85 @@ def _validatePursuit(config: dict) -> tuple[dict | None, str]:
         return None, "'windowSize' must be an integer >= 200 (pixels)."
     out.update(idleTrials=False, finetune=None)  # read by the panel and controller for every task
     return _validateClosedLoop(out)
+
+
+def _validateFree(config: dict) -> tuple[dict | None, str]:
+    """
+    A free_cursor config: how long the cursor runs (duration_s), the cursor's size, the decoder,
+    and optionally "systemMouse" (the decoder also drives the Windows pointer, see system_mouse.py).
+    """
+    provided = set(config)
+    missing = _FREE_REQUIRED - provided
+    extra = provided - _FREE_REQUIRED - set(_FREE_OPTIONAL)
+    if missing:
+        return None, "JSON is missing required keys: " + ", ".join(sorted(missing))
+    if extra:
+        return None, "JSON contains unknown keys for free_cursor: " + ", ".join(sorted(extra))
+    if config["source"] != "decoded":
+        return None, "free_cursor is closed loop only: 'source' must be \"decoded\"."
+    if not _isNumber(config["duration_s"]) or not 0 < config["duration_s"] <= 3600:
+        return None, "'duration_s' must be a number of seconds between 0 and 3600."
+    if not _isNumber(config["cursorSize"]) or config["cursorSize"] <= 0:
+        return None, "'cursorSize' must be a positive number."
+    if not _isInt(config["start_ms"]) or config["start_ms"] < 0:
+        return None, "'start_ms' must be a non-negative integer (milliseconds)."
+    out = dict(config)
+    for key, default in _FREE_OPTIONAL.items():
+        out.setdefault(key, default)
+    if not isinstance(out["instruction"], str):
+        return None, "'instruction' must be a string."
+    if not _isNumber(out["frameRate_hz"]) or not 10 <= out["frameRate_hz"] <= 240:
+        return None, "'frameRate_hz' must be a number between 10 and 240."
+    if out["screen"] is not None and (not _isInt(out["screen"]) or out["screen"] < 0):
+        return None, "'screen' must be null or a non-negative integer."
+    for key in ("fullScreen", "stayOnTop"):
+        if not isinstance(out[key], bool):
+            return None, f"'{key}' must be true or false."
+    if not _isInt(out["windowSize"]) or out["windowSize"] < 200:
+        return None, "'windowSize' must be an integer >= 200 (pixels)."
+    if out["systemMouse"] is not None:
+        mouse, err = _validateSystemMouse(out["systemMouse"])
+        if mouse is None:
+            return None, err
+        out["systemMouse"] = mouse
+    # fields every task has (read by the panel, widget and logger); a free cursor has no targets or trials
+    out.update(nTrials=1, radius=1.0, targetSize=out["cursorSize"], seed=None, rest_ms=0, idleTrials=False,
+               finetune=None, holdTolerance=1.0, reachTimeout_ms=int(1000 * out["duration_s"]) + 1)
+    return _validateClosedLoop(out)
+
+
+def _validateSystemMouse(block) -> tuple[dict | None, str]:
+    """The free cursor's optional "systemMouse" block (system_mouse.py): defaults filled in."""
+    if not isinstance(block, dict):
+        return None, "'systemMouse' must be a JSON object or null."
+    extra = set(block) - set(SYSTEM_MOUSE_DEFAULTS)
+    if extra:
+        return None, "'systemMouse' has unknown keys: " + ", ".join(sorted(extra))
+    out = {**SYSTEM_MOUSE_DEFAULTS, **block}
+    for key in ("enabled", "clicks"):
+        if not isinstance(out[key], bool):
+            return None, f"'systemMouse.{key}' must be true or false."
+    if not _isNumber(out["speed_px_s"]) or not 0 < out["speed_px_s"] <= 20000:
+        return None, "'systemMouse.speed_px_s' must be a number of pixels per second between 0 and 20000."
+    if not _isInt(out["takeover_px"]) or not 1 <= out["takeover_px"] <= 1000:
+        return None, "'systemMouse.takeover_px' must be an integer between 1 and 1000 (pixels)."
+    if out["taskWindow"] not in TASK_WINDOW_MODES:
+        return None, "'systemMouse.taskWindow' must be one of: " + ", ".join(TASK_WINDOW_MODES)
+    if out["dock"] not in DOCK_MODES:
+        return None, "'systemMouse.dock' must be one of: " + ", ".join(DOCK_MODES)
+    if out["dockEdge"] not in DOCK_EDGES:
+        return None, "'systemMouse.dockEdge' must be one of: " + ", ".join(DOCK_EDGES)
+    for key, lo, hi in (("dockButton_px", 30, 400), ("lazyRadius_px", 50, 3000), ("snapRadius_px", 0, 500),
+                        ("stickyMargin_px", 0, 500), ("stickyMaxSize_px", 10, 5000)):
+        if not _isInt(out[key]) or not lo <= out[key] <= hi:
+            return None, f"'systemMouse.{key}' must be an integer between {lo} and {hi} (pixels)."
+    if not _isNumber(out["sticky"]) or not 0.05 <= out["sticky"] <= 1:
+        return None, "'systemMouse.sticky' must be a number between 0.05 and 1 (1: off)."
+    if not _isNumber(out["scrollSpeed"]) or not 0 < out["scrollSpeed"] <= 200:
+        return None, "'systemMouse.scrollSpeed' must be a number of notches per second between 0 and 200."
+    if not _isNumber(out["targetRefresh_s"]) or not 0.05 <= out["targetRefresh_s"] <= 10:
+        return None, "'systemMouse.targetRefresh_s' must be a number of seconds between 0.05 and 10."
+    return out, ""
 
 
 def loadCenterOutConfig(filePath: str) -> tuple[dict | None, str]:

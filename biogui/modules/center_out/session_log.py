@@ -142,6 +142,7 @@ class SessionLogger:
         self._decoderRows = 0
         self._clicks: list[dict] = []
         self._tuning: list[dict] = []
+        self._systemMouse: list[dict] = []
 
     @property
     def decoderPath(self) -> str:
@@ -237,6 +238,14 @@ class SessionLogger:
             "trial": seg.trial if seg else 0, "phase": seg.phase if seg else 0,
         })
 
+    def logSystemMouse(self, perf: float, wall_ms: float, event: str, fields: dict) -> None:
+        """System mouse (system_mouse.py): an engage, disengage or OS click (x, y in screen pixels, blocked)."""
+        seg = self._stateMachine.segments[-1] if self._stateMachine.segments else None
+        self._systemMouse.append({
+            "t_perf": perf, "t_task_s": perf - self._perf0, "t_wall_ms": wall_ms, "event": event, **fields,
+            "trial": seg.trial if seg else 0, "phase": seg.phase if seg else 0,
+        })
+
     def close(self, reason: str) -> None:
         """Close the frame log and write the final session file."""
         if self._csvFile is None:
@@ -295,6 +304,8 @@ class SessionLogger:
             "trials": list(getattr(sm, "results", [])),
             **({"clicks": self._clicks} if self._clicks or "click" in self._extra else {}),
             **({"tuning": self._tuning} if self._tuning else {}),
+            **({"systemMouseEvents": self._systemMouse}
+               if self._systemMouse or (self._config.get("systemMouse") or {}).get("enabled") else {}),
             **self._extra,
             "segments": segments,
         }

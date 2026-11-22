@@ -18,6 +18,11 @@ detected, and each click is logged and flashed on screen.
 A "random_pursuit" config (pursuit.py) runs closed loop with a clench decoder: one target
 at a time at a random spot, reached, held, then selected with a click.
 
+A "free_cursor" config (pursuit.py) runs the decoder with no targets, for trying and tuning
+it. With "systemMouse": {"enabled": true} it also drives the Windows pointer while the free
+segment runs, and with "clicks": true its clicks are left clicks (system_mouse.py: Escape
+anywhere or a hand on the mouse lets go, M in the task window takes the pointer again).
+
 A config with "finetune" is a calibration: once it has run to the end and streaming
 stops (the .bio is written by then), tools/finetune_session.py runs in a separate
 process. The panel shows its progress, and when it succeeds the closed-loop config it
@@ -58,12 +63,13 @@ from .click import DEFAULT_REARM_WINDOWS, ClickDetector
 from .closed_loop import ClosedLoopStateMachine
 from .config import loadCenterOutConfig
 from .decoder import loadDecoder
-from .pursuit import PURSUIT_TASK, PursuitSchedule, PursuitStateMachine
+from .pursuit import FREE_TASK, PURSUIT_TASK, FreeCursorStateMachine, PursuitSchedule, PursuitStateMachine
 from .runner import TaskRunner
 from .schedule import TrialSchedule
 from .session_log import SessionLogger, fileStamp, sidecarPaths
 from .sources import makeSource
 from .state_machine import START_TRIGGER, TaskStateMachine
+from .system_mouse import SMALL_WINDOW_PX, SystemMouse, Win32Mouse
 from .widget import CenterOutWidget
 
 _logger = logging.getLogger(__name__)
@@ -77,6 +83,14 @@ FALLBACK_DIR = str(REPO_DIR / "Data")
 def decoderFile(config: dict) -> str:
     """The config's decoder path; relative paths are from the repository folder."""
     return str((REPO_DIR / config["decoder"]["path"]).resolve())
+
+
+def _wrappable(text: str) -> str:
+    """Text that a word-wrapped QLabel may break after '_', '/', '\', '-' and '.' too (long file names in a narrow
+    panel); zero-width spaces, so it reads the same."""
+    for ch in "_/-." + chr(92):
+        text = text.replace(ch, ch + "​")
+    return text
 
 
 class _CenterOutConfigWidget(QWidget):
@@ -94,7 +108,9 @@ class _CenterOutConfigWidget(QWidget):
         self.browseButton = QPushButton("Browse config", self.groupBox)
         self.pathLabel = QLabel("No config loaded", self.groupBox)
         self.pathLabel.setWordWrap(True)
+        self.pathLabel.setTextFormat(Qt.PlainText)
         self.summaryLabel = QLabel("", self.groupBox)
+        self.summaryLabel.setWordWrap(True)
         self.statusLabel = QLabel("", self.groupBox)  # calibration / fine-tuning progress
         self.statusLabel.setWordWrap(True)
 
@@ -107,6 +123,7 @@ class _CenterOutConfigWidget(QWidget):
         # Live tuning of the running closed loop (also: arrow keys, [ ], Page Up / Down in the task window)
         self.tuningBox = QGroupBox("Live tuning (closed loop)", self.groupBox)
         grid = QGridLayout(self.tuningBox)
+        grid.setColumnStretch(1, 1)
         self.tuningLabels: dict[str, QLabel] = {}
         for row, (name, label) in enumerate((("gain", "Gain (↑ ↓)"), ("kalmanTau_s", "Kalman memory τ, s ([ ])"),
                                              ("kalmanProcessScale", "Kalman process scale (PgUp PgDn)"))):
@@ -115,10 +132,17 @@ class _CenterOutConfigWidget(QWidget):
                 b.setFixedWidth(32)
             minus.clicked.connect(lambda _=False, n=name: controller.tune(n, -1))
             plus.clicked.connect(lambda _=False, n=name: controller.tune(n, 1))
-            grid.addWidget(QLabel(label), row, 0)
-            grid.addWidget(minus, row, 1)
-            grid.addWidget(value, row, 2)
-            grid.addWidget(plus, row, 3)
+            value.setAlignment(Qt.AlignCenter)
+            value.setMinimumWidth(64)
+            font = value.font()
+            font.setBold(True)
+            value.setFont(font)
+            name_ = QLabel(label)
+            name_.setWordWrap(True)
+            grid.addWidget(name_, 2 * row, 0, 1, 3)  # the setting's name on its own line, then  -  value  +
+            grid.addWidget(minus, 2 * row + 1, 0)
+            grid.addWidget(value, 2 * row + 1, 1)
+            grid.addWidget(plus, 2 * row + 1, 2)
             self.tuningLabels[name] = value
         self.tuningBox.setEnabled(False)
         boxLayout.addWidget(self.tuningBox)
@@ -182,13 +206,17 @@ class _CenterOutConfigWidget(QWidget):
                 return False
         self._config = config
         self._configPath = filePath
-        self.pathLabel.setText(filePath)
-        if config["task"] == PURSUIT_TASK:
+        self.pathLabel.setText(_wrappable(Path(filePath).name))
+        self.pathLabel.setToolTip(filePath)
+        if config["task"] == FREE_TASK:
+            self.summaryLabel.setText(f"free cursor for {config['duration_s']:g} s (closed loop, no targets), decoder "
+                                      f"{_wrappable(Path(config['decoder']['path']).name)}")
+        elif config["task"] == PURSUIT_TASK:
             self.summaryLabel.setText(f"{config['nTrials']} targets, random pursuit (closed loop), decoder "
-                                      f"{Path(config['decoder']['path']).name}")
+                                      f"{_wrappable(Path(config['decoder']['path']).name)}")
         elif config["source"] == "decoded":
             self.summaryLabel.setText(f"{config['nTrials']} trials, closed loop, decoder "
-                                      f"{Path(config['decoder']['path']).name}")
+                                      f"{_wrappable(Path(config['decoder']['path']).name)}")
         else:
             sm = TaskStateMachine(config, TrialSchedule(config["nTrials"], config["nTargets"], 0, config["idleTrials"]))
             self.summaryLabel.setText(
@@ -245,6 +273,9 @@ class CenterOutController(QObject):
         self._emgController = None
         self._clicker: ClickDetector | None = None  # clench decoders only
         self._stateMachine = None  # the running task's state machine
+        self._mouse: SystemMouse | None = None  # free cursor with "systemMouse" enabled
+        self._dockWin = self._ringWin = self._scanner = None  # its dock, snap ring and UI Automation scanner
+        self._mouseReleasedAt = float("-inf")  # perf time of the last disengage (Esc debounce)
 
         # Calibration, then fine-tuning
         self._pendingFinetune: tuple[str, dict] | None = None  # (session JSON, finetune settings)
@@ -327,6 +358,16 @@ class CenterOutController(QObject):
         screen = self._chooseScreen()
         if screen is not None:
             self._widget.setScreen(screen)
+        mouse = config.get("systemMouse") or {}
+        if mouse.get("enabled") and mouse.get("taskWindow") == "small":
+            # system mouse: a small window in the bottom-right corner, so the desktop stays visible
+            self._widget.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+            self._widget.resize(SMALL_WINDOW_PX, SMALL_WINDOW_PX)
+            if screen is not None:
+                avail = screen.availableGeometry()
+                self._widget.move(avail.right() - SMALL_WINDOW_PX - 20, avail.bottom() - SMALL_WINDOW_PX - 40)
+            self._widget.show()
+            return
         if fullScreen:
             if screen is not None:
                 self._widget.move(screen.geometry().topLeft())
@@ -357,7 +398,10 @@ class CenterOutController(QObject):
         self._pendingFinetune = None
 
         closedLoop = config["source"] == "decoded"
-        if config["task"] == PURSUIT_TASK:
+        if config["task"] == FREE_TASK:
+            schedule = PursuitSchedule(1, 0)
+            stateMachine = FreeCursorStateMachine(config, schedule)
+        elif config["task"] == PURSUIT_TASK:
             schedule = PursuitSchedule(config["nTrials"], config["seed"])
             stateMachine = PursuitStateMachine(config, schedule)
         else:
@@ -382,6 +426,7 @@ class CenterOutController(QObject):
         self._widget = CenterOutWidget(config, stateMachine.targetPositions)
         self._widget.widgetClosed.connect(self._onWidgetClosed)
         self._widget.tuneRequested.connect(self.tune)
+        self._startMouse(config)
         self._confWidget.showTuning(self.tuningValues())
         self._showWidget(config)
 
@@ -438,7 +483,91 @@ class CenterOutController(QObject):
             return False
         return True
 
+    # ---------- System mouse (free cursor) ----------
+
+    def _startMouse(self, config: dict) -> None:
+        """With "systemMouse" enabled: the decoder will drive the Windows pointer during the free segment."""
+        settings = config.get("systemMouse") or {}
+        if not settings.get("enabled"):
+            return
+        try:
+            backend = Win32Mouse()
+        except OSError as e:
+            QMessageBox.warning(self._confWidget, "System mouse unavailable", f"{e} The task runs without it.")
+            return
+        targets = None
+        if settings["snapRadius_px"] > 0 or settings["sticky"] < 1:
+            from .uia_targets import TargetScanner
+            self._scanner = TargetScanner(os.getpid(), settings["targetRefresh_s"])
+            self._scanner.start()
+            scanner = self._scanner
+            targets = lambda: scanner.targets  # noqa: E731
+        self._mouse = SystemMouse(settings, backend, onEvent=self._onMouseEvent, targets=targets)
+        from .dock import DockWindow, RingWindow
+        if settings["dock"] != "off":
+            self._dockWin = DockWindow()
+            self._dockWin.modeClicked.connect(lambda name: self._mouse and self._mouse.selectMode(name))
+        if settings["snapRadius_px"] > 0:
+            self._ringWin = RingWindow()
+        self._widget.escapeCloses = False
+        self._widget.escapePressed.connect(self._onEscape)
+        self._widget.mouseToggleRequested.connect(self.toggleMouse)
+        self._widget.setMouseStatus("mouse: waiting for the cursor")
+        _logger.info("System mouse armed: %s", settings)
+
+    def _onMouseEvent(self, event: str, fields: dict) -> None:
+        now = time.perf_counter()
+        if event == "disengage":
+            self._mouseReleasedAt = now
+        if self._logger is not None:
+            self._logger.logSystemMouse(now, time.time() * 1000, event, fields)
+        _logger.info("System mouse %s: %s", event, fields)
+
+    def _releaseMouse(self, reason: str) -> None:
+        if self._mouse is not None:
+            self._mouse.disengage(reason)
+            self._mouse = None
+        for w in (self._dockWin, self._ringWin):
+            if w is not None:
+                w.close()
+        if self._scanner is not None:
+            self._scanner.stop()
+        self._dockWin = self._ringWin = self._scanner = None
+
+    def _updateAssistWindows(self) -> None:
+        """The dock and the snap ring follow the mouse state (hidden while the mouse is off)."""
+        m = self._mouse
+        on = m is not None and m.engaged
+        if self._dockWin is not None:
+            if on:
+                self._dockWin.setButtons(m.dockRects(), m.modes.mode, m.modes.holding)
+            elif self._dockWin.isVisible():
+                self._dockWin.hide()
+        if self._ringWin is not None:
+            t = m.captured if on else None
+            self._ringWin.showAround(None if t is None else (t.left, t.top, t.right, t.bottom))
+
+    def toggleMouse(self) -> None:
+        """M in the task window: let go of the pointer, or take it again (free segment only)."""
+        if self._mouse is not None:
+            self._mouse.toggle()
+
+    def _onEscape(self) -> None:
+        """Esc in the task window, system-mouse mode: let go of the pointer; once let go, close the task."""
+        if self._mouse is not None and (self._mouse.engaged or time.perf_counter() - self._mouseReleasedAt < 1.0):
+            self._mouse.disengage("Escape", byUser=True)  # (the global Esc poll may have done it already)
+        elif self._widget is not None:
+            self._widget.close()
+
+    def _mouseStatusText(self) -> str:
+        m = self._mouse
+        if m.engaged:
+            mode = m.modes.mode + (" (holding)" if m.modes.holding else "")
+            return "MOUSE ON" + (f" + clicks: {mode}" if m.clicksEnabled else "") + "  (Esc: off)"
+        return "mouse off  (M: on)"
+
     def _stopDecoding(self) -> None:
+        self._releaseMouse("decoding stopped")
         if self._emgController is not None:
             self._emgController.rawSignalsReady.disconnect(self._onRawSignals)
         self._emgController = self._decoder = self._liveFeatures = self._source = None
@@ -496,6 +625,8 @@ class CenterOutController(QObject):
                                         velocity, (now - started) * 1000, clench, engaged, click)
                 if click:
                     self._logger.logClick(now, wall_ms, window.device_ts_us, clench)
+            if click and self._mouse is not None:
+                self._mouse.click()  # logged by _onMouseEvent (blocked over BIOGUI's own windows)
             if click and hasattr(self._stateMachine, "click"):
                 self._stateMachine.click()  # random pursuit: a click selects the held target
             if self._widget is not None and self._clicker is not None:
@@ -509,9 +640,21 @@ class CenterOutController(QObject):
             self._liveFeatures.finishCalibration()
             if self._widget is not None:
                 self._widget.setStatus("" if self._liveFeatures.calibrated else "waiting for EMG")
+        if self._mouse is not None:
+            self._mouse.pollEscape()
+            self._mouse.setLive(state.kind == "trial" and state.cursorLive and self._liveFeatures is not None
+                                and self._liveFeatures.calibrated)
+            self._mouse.move(*self._source.velocity, time.perf_counter(), frozen=self._source.frozen)
+            self._updateAssistWindows()
+            if self._widget is not None:
+                self._widget.setMouseStatus(self._mouseStatusText())
         if self._widget is not None:
             self._widget.setFrame(state, cursor)
         if self._runner.done:
+            self._releaseMouse("task done")
+            if self._widget is not None:
+                self._widget.escapeCloses = True
+                self._widget.setMouseStatus("")
             # Keep the DONE screen up until streaming stops or the window is closed.
             self._frameTimer.stop()
             self._runner.stop("completed")
@@ -532,6 +675,7 @@ class CenterOutController(QObject):
         self._stopping = True
         try:
             self._frameTimer.stop()
+            self._releaseMouse(reason)  # first, so the release is in the session file
             if self._runner is not None:
                 self._runner.stop(reason)
                 self._runner = None

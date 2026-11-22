@@ -94,6 +94,11 @@ class DecodedSource(CursorSource):
         self._vx, self._vy = self._gain * keep * mx, self._gain * keep * my
 
     @property
+    def velocity(self) -> tuple[float, float]:
+        """The velocity that moves the cursor (after smoothing, dead zone and gain), workspace units / s."""
+        return self._vx, self._vy
+
+    @property
     def gain(self) -> float:
         return self._gain
 

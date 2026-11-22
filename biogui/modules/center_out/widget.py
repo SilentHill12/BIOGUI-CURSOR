@@ -62,6 +62,8 @@ class CenterOutWidget(QWidget):
 
     widgetClosed = Signal()
     tuneRequested = Signal(str, int)  # live tuning key: setting name, +1 / -1
+    escapePressed = Signal()  # system-mouse mode only (escapeCloses False): Esc goes to the controller
+    mouseToggleRequested = Signal()  # M key: system mouse on / off
 
     def __init__(self, config: dict, targetPositions: dict) -> None:
         super().__init__()
@@ -76,6 +78,8 @@ class CenterOutWidget(QWidget):
         self._cursor = (0.0, 0.0)
         self._lastTrial = 0
         self._status = ""
+        self._mouseStatus = ""  # system mouse on / off, top left
+        self.escapeCloses = True  # False in system-mouse mode: the controller decides (escapePressed)
         # Clench decoders only: None until the controller reports a clench state
         self._clicks: int | None = None
         self._clenchEngaged = False
@@ -112,6 +116,12 @@ class CenterOutWidget(QWidget):
         """A short warning shown in a corner (e.g. no EMG arriving)."""
         self._status = text
         self.update()
+
+    def setMouseStatus(self, text: str) -> None:
+        """System-mouse mode: whether the decoder drives the pointer (top left)."""
+        if text != self._mouseStatus:
+            self._mouseStatus = text
+            self.update()
 
     # ---------- Drawing ----------
 
@@ -209,6 +219,8 @@ class CenterOutWidget(QWidget):
         self._text(p, rect, counter, 12, TEXT_DIM, Qt.AlignRight | Qt.AlignBottom)
         if self._status:
             self._text(p, rect, self._status, 12, TEXT, Qt.AlignLeft | Qt.AlignBottom)
+        if self._mouseStatus:
+            self._text(p, rect, self._mouseStatus, 12, TEXT, Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap)
         p.end()
 
     # ---------- Window ----------
@@ -220,7 +232,12 @@ class CenterOutWidget(QWidget):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key_Escape:
-            self.close()
+            if self.escapeCloses:
+                self.close()
+            else:
+                self.escapePressed.emit()
+        elif event.key() == Qt.Key_M:
+            self.mouseToggleRequested.emit()
         elif event.key() in self.TUNING_KEYS:
             self.tuneRequested.emit(*self.TUNING_KEYS[event.key()])
         else:

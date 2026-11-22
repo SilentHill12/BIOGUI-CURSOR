@@ -5,3 +5,4 @@ PySide6_Addons<=6.9.0
 PySide6_Essentials<=6.9.0
 scipy
 shiboken6<=6.9.0
+uiautomation; sys_platform == "win32"

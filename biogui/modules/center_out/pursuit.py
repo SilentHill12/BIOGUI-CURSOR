@@ -232,3 +232,80 @@ class PursuitStateMachine:
         tx, ty = self._target
         return TaskState(seg, "trial", seg.trial, PURSUIT_TARGET, seg.phase, seg.trigger, True, tx, ty, tx, ty,
                          cursorLive=seg.phase in LIVE_PHASES, **common)
+
+
+# ---------------------------------------------------------------- free cursor
+
+FREE_TASK = "free_cursor"
+
+
+class FreeCursorStateMachine:
+    """
+    Free cursor (closed loop only): no targets. The START screen (start_ms, the decoder's
+    calibration), then one segment of duration_s in which the decoder moves the cursor
+    freely, for trying a decoder and tuning it live (gain, Kalman memory and process scale
+    keys, logged in the session file). Clicks are shown and logged but select nothing.
+    The segment is trial 1, phase MOVE_OUT (trigger 103); there are no trial results.
+    """
+
+    closedLoop = True
+
+    def __init__(self, config: dict, schedule: PursuitSchedule) -> None:
+        self.config = config
+        self.schedule = schedule
+        self.radius = config["radius"]
+        self.targetPositions: dict = {}
+        self.segments: list[Segment] = []
+        self.results: list[dict] = []
+        self.hits = 0
+        self._kind = None
+        self._phaseStart = 0.0
+        self._recenter = False
+
+    @property
+    def duration_ms(self) -> int:
+        return int(self.config["start_ms"] + 1000 * self.config["duration_s"])
+
+    @property
+    def duration_s(self) -> float:
+        return self.duration_ms / 1000
+
+    def click(self) -> None:
+        """Clicks select nothing here (the widget flashes them and the logger keeps them)."""
+
+    def _enter(self, kind: str, t_ms: float) -> None:
+        start = int(round(t_ms))
+        if self.segments:
+            last = self.segments[-1]
+            self.segments[-1] = replace(last, duration_ms=start - last.start_ms)
+        if kind == "trial":
+            seg = Segment(len(self.segments), kind, start, 0, 1, PURSUIT_TARGET, MOVE_OUT,
+                          trialTrigger(1, PURSUIT_TARGET, MOVE_OUT))
+        else:
+            seg = Segment(len(self.segments), kind, start, 0, 0, 0, 0, START_TRIGGER)
+        self.segments.append(seg)
+        self._kind, self._phaseStart = kind, t_ms
+
+    def update(self, t: float, cursor: tuple[float, float]) -> TaskState:
+        """Advance to time t (seconds since task start)."""
+        t_ms = t * 1000
+        self._recenter = False
+        if self._kind is None:
+            self._enter("start", 0.0)
+        elapsed = t_ms - self._phaseStart
+        if self._kind == "start" and elapsed >= self.config["start_ms"]:
+            self._recenter = True
+            self._enter("trial", t_ms)
+        elif self._kind == "trial" and elapsed >= 1000 * self.config["duration_s"]:
+            self._enter("done", t_ms)
+
+        common = dict(recenter=self._recenter, outcome="", hits=None, returns=None)
+        if self._kind == "done":
+            return TaskState(None, "done", 0, 0, 0, START_TRIGGER, False, None, None, 0.0, 0.0,
+                             cursorLive=False, **common)
+        seg = self.segments[-1]
+        if self._kind == "start":
+            return TaskState(seg, "start", 0, 0, 0, seg.trigger, False, None, None, 0.0, 0.0,
+                             cursorLive=False, **common)
+        return TaskState(seg, "trial", 1, PURSUIT_TARGET, MOVE_OUT, seg.trigger, False, None, None, 0.0, 0.0,
+                         cursorLive=True, **common)
