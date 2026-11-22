@@ -64,3 +64,24 @@ def test_load_checkpoint_file(tmp_path):
     decoder, features, bundle = loadDecoder(str(path))
     assert decoder.kind == "rnn" and bundle["kind"] == "rnn" and decoder.clickSettings["threshold"] == 0.8
     assert features.inputSize == decoder.inputSize == 6
+
+
+def test_latent_kalman_on_the_recurrent_output(tmp_path):
+    """A recurrent checkpoint with a "kalman" entry: the filter observes y, as analysis/kalman.latent_states gives it."""
+    from analysis.kalman import fit_kalman, latent_states
+    from biogui.modules.center_out.decoder import RnnLatentKalmanDecoder, _KalmanFilter
+
+    model, ck = checkpoint(convDilations=(1, 2))
+    X = np.random.default_rng(3).normal(size=(80, 6))
+    Y, V = latent_states(model, ck, X)
+    assert Y.shape == (80, 16) and V.shape == (80, 2)
+    ref = RnnDecoder(ck)
+    assert np.allclose(V, [ref.predict(x) for x in X], atol=1e-5)  # the same pass as live
+    ck["kalman"] = fit_kalman(Y, V, tau_s=0.2, dt=0.05)
+    torch.save(ck, tmp_path / "rnn_lkf.pt")
+    dec, _, bundle = loadDecoder(str(tmp_path / "rnn_lkf.pt"))
+    assert isinstance(dec, RnnLatentKalmanDecoder) and bundle["kind"] == "rnn_latent_kalman"
+    kf = _KalmanFilter(ck["kalman"])
+    assert np.allclose([dec.predict(x) for x in X], [kf.step(y) for y in Y], atol=1e-4)
+    dec.setDynamics(tau_s=0.4, processScale=0.5)
+    assert dec.dynamics == {"tau_s": 0.4, "processScale": 0.5}

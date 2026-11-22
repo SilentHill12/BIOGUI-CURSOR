@@ -63,6 +63,9 @@ from analysis.decoder_quickstart import FINETUNE_LR, cutCrops  # noqa: E402
 from analysis.recurrent import RecurrentDecoder  # noqa: E402
 
 OUT = REPO / "Data" / "rnn"
+# Input featurization: an eight_target.FEATS name (RNN_FEAT=td_ll: RMS + line length, as the line-length CNN);
+# its caches are <key>__<feat>.npz next to the base ones (eight_target.prep_feat), labels from the base cache
+FEAT = os.environ.get("RNN_FEAT", "base")
 OPEN = {**lk.OPEN, "cal9": "subject0_2026-11-19_15-45-33"}
 CLOSED = {**lk.CLOSED, "cl4": "sessions/subject0_closed_loop/2026-11-17_15-44-42",
           "cl8": "sessions/subject0_closed_loop/2026-11-17_16-31-37", "cl1552": "sessions/subject0_closed_loop/2026-11-19_15-52-22",
@@ -109,7 +112,7 @@ def prep():
 
 def load(key):
     et.OUT = OUT
-    c = et._load(key)
+    c = et._load(key, FEAT)
     if key in OPEN:
         c["V"] = c["Y"][list(c["lag_grid"]).index(int(c["lag"]))].astype(np.float64)
     return c
@@ -312,7 +315,7 @@ def save(args):
     holdN = int(round(holdMs / 1000 / et.BASE_SPEC["step_s"]))
     thr = bestThreshold(env, c["seg"], list(range(nB)), P, clenchBursts(aligned, et.DROP), holdN)
     model, (mu, sd, ymu, ysd) = finetune(model, stats, seqs_of(args.calibration), args.seed, recurrent)
-    spec = et.BASE_SPEC
+    spec = {**et.BASE_SPEC, **et.FEATS[FEAT]}
     meta = json.loads(str(np.load(aligned)["meta"]))
     commit = sp.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     sources = [OPEN[k] for k in TRAIN] + ([CLOSED[k] for k in TRAIN_CLOSED] if opt.get("closed") else [])

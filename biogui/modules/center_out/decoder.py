@@ -328,6 +328,51 @@ class RnnDecoder(Decoder):
         return float(v[0]), float(v[1])
 
 
+class RnnLatentKalmanDecoder(RnnDecoder):
+    """
+    A recurrent checkpoint with a "kalman" entry (tools/train_latent_kalman.py): a Kalman filter observing
+    the recurrent output y (nHidden values per window) gives the velocity; the clench probability still
+    comes from the network's own readout, so clicks work as with RnnDecoder.
+    """
+
+    kind = "rnn_latent_kalman"
+
+    def __init__(self, checkpoint: dict) -> None:
+        super().__init__(checkpoint)
+        self.filter = _KalmanFilter(checkpoint["kalman"])
+        if self.filter.C.shape[0] != self.model.config["nHidden"]:
+            raise ValueError(f"the Kalman filter observes {self.filter.C.shape[0]} values, the recurrent output has "
+                             f"{self.model.config['nHidden']}")
+
+    def reset(self) -> None:
+        super().reset()
+        if hasattr(self, "filter"):
+            self.filter.reset()
+
+    def setDynamics(self, tau_s=None, processScale=None, dt=0.05) -> None:
+        self.filter.setDynamics(tau_s, processScale, dt)
+
+    @property
+    def dynamics(self) -> dict:
+        return {"tau_s": self.filter.tau_s, "processScale": self.filter.processScale}
+
+    def predict(self, x: np.ndarray) -> tuple[float, float]:
+        self._buffer.append((x - self._mu) / self._sd)
+        seq = self._torch.from_numpy(np.array(self._buffer, dtype=np.float32).T[None])  # (1, C, T)
+        with self._torch.no_grad():
+            h = self.model.inp(seq)
+            for blk in self.model.blocks:
+                h = h + blk(h)
+            h = h[:, :, -1:].transpose(1, 2)
+            y, self._state = self.model.rnn(h, self._state)
+            out = self.model.readout(y, h)[0, -1].numpy()
+            y = y[0, -1].numpy().astype(np.float64)
+        self._steps += 1
+        if self.clickSettings is not None:
+            self.clench = float(1 / (1 + np.exp(-out[2])))
+        return self.filter.step(y)
+
+
 DECODER_KINDS = {"linear": LinearDecoder, "kalman": KalmanDecoder}
 
 
@@ -347,7 +392,7 @@ def _loadCheckpoint(filePath: str) -> tuple[Decoder, LiveFeatures, dict]:
                 "bands": f.get("bands", []), "td_features": f.get("td_features", [])}
         features = LiveFeatures(f["channels"], spec)
         if "rnn_config" in checkpoint:
-            decoder = RnnDecoder(checkpoint)
+            decoder = RnnLatentKalmanDecoder(checkpoint) if "kalman" in checkpoint else RnnDecoder(checkpoint)
         else:
             decoder = LatentKalmanDecoder(checkpoint) if "kalman" in checkpoint else CnnDecoder(checkpoint)
     except (ImportError, OSError, RuntimeError, KeyError, TypeError, pickle.UnpicklingError) as e:

@@ -340,6 +340,8 @@ def calibration_key(name):
     et.OUT, et.OPEN = rd.OUT, rd.OPEN
     if not (rd.OUT / "cache" / f"{name}.npz").exists():
         print(et.prep_open(name), flush=True)
+    if rd.FEAT != "base" and not (rd.OUT / "cache" / f"{name}__{rd.FEAT}.npz").exists():
+        print(et.prep_feat(name, rd.FEAT), flush=True)
     return name
 
 
@@ -386,7 +388,7 @@ def save(args):
     holdN = int(round(holdMs / 1000 / et.BASE_SPEC["step_s"]))
     clickThr = bestThreshold(env, c["seg"], list(range(nB)), P, clenchBursts(aligned, et.DROP), holdN)
     model, (mu, sd, ymu, ysd) = finetune(args.config, model, stats, rd.seqs_of(key), args.seed, thrSpeed)
-    spec = et.BASE_SPEC
+    spec = {**et.BASE_SPEC, **et.FEATS[rd.FEAT]}
     meta = json.loads(str(np.load(aligned)["meta"]))
     commit = sp.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     sources = [rd.OPEN[k] for k in rd.TRAIN] + [rd.CLOSED[k] for k in TRAIN_CLOSED]

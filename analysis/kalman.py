@@ -77,9 +77,9 @@ def fit_kalman(Z: np.ndarray, V: np.ndarray, tau_s: float = 0.2, dt: float = 0.0
 
 def latent_states(model, ckpt: dict, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """
-    A CNN checkpoint's last hidden layer and its velocity output for one causal pass over the
-    feature windows X (T, nInputs), standardized with the checkpoint's mu / sd as live.
-    Returns h (T, nHidden) and velocity (T, 2).
+    A CNN checkpoint's last hidden layer (a recurrent checkpoint's recurrent output) and its velocity
+    output for one causal pass over the feature windows X (T, nInputs), standardized with the
+    checkpoint's mu / sd as live. Returns h (T, nHidden) and velocity (T, 2).
     """
     import torch
 
@@ -89,7 +89,13 @@ def latent_states(model, ckpt: dict, X: np.ndarray) -> tuple[np.ndarray, np.ndar
         h = model.inp(x)
         for blk in model.blocks:
             h = h + blk(h)
-        out = model.out(h)[0, :2].numpy().T
+        if hasattr(model, "rnn"):  # recurrent checkpoint (analysis/recurrent.py): its recurrent output y
+            e = h.transpose(1, 2)
+            y, _ = model.rnn(e)
+            out = model.readout(y, e)[0, :, :2].numpy()
+            h = y.transpose(1, 2)
+        else:
+            out = model.out(h)[0, :2].numpy().T
     ysd, ymu = (np.asarray(ckpt[k], dtype=np.float64).ravel() for k in ("ysd", "ymu"))
     return h[0].numpy().T.astype(np.float64), out * ysd + ymu
 
