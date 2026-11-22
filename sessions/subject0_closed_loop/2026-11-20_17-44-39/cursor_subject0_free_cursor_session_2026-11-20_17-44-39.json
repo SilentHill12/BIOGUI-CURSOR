@@ -1,0 +1,277 @@
+{
+ "status": "stopped",
+ "endReason": "streaming stopped",
+ "config": {
+  "task": "free_cursor",
+  "duration_s": 300,
+  "cursorSize": 0.06,
+  "start_ms": 15000,
+  "source": "decoded",
+  "instruction": "Rest your tongue until the cursor appears. Then the decoder moves the mouse pointer. Esc: let go, M: take it again.",
+  "decoder": {
+   "fixedLevel": 0.0545502,
+   "path": "models/clench_subject0_2026-11-17_8targets_level_ratios_ft_2026-11-20_17-26-25.pt",
+   "gain": 2.0,
+   "deadZone": 0.1,
+   "smoothing": 1
+  },
+  "systemMouse": {
+   "enabled": true,
+   "clicks": false,
+   "speed_px_s": 800,
+   "takeover_px": 40,
+   "taskWindow": "small"
+  },
+  "frameRate_hz": 60,
+  "screen": null,
+  "fullScreen": false,
+  "windowSize": 700,
+  "stayOnTop": true,
+  "nTrials": 1,
+  "radius": 1.0,
+  "targetSize": 0.06,
+  "seed": null,
+  "rest_ms": 0,
+  "idleTrials": false,
+  "finetune": null,
+  "holdTolerance": 1.0,
+  "reachTimeout_ms": 300001
+ },
+ "seed": 0,
+ "targetOrder": [
+  0
+ ],
+ "targetPositions": {},
+ "taskStart": {
+  "perf": 828629.0206456,
+  "wall_ms": 1795225479587.0476
+ },
+ "plannedDuration_ms": 315000,
+ "triggerCodes": {
+  "start": 0,
+  "rest": -999,
+  "trial": "trial*100 + target*10 + phase",
+  "idleTarget": 9,
+  "clenchPhase": 7,
+  "afterEnd": 0
+ },
+ "frameIntervals": {
+  "nFrames": 3461,
+  "median_ms": 15.923700004350394,
+  "p99_ms": 30.12840007431805,
+  "max_ms": 33.23569998610765
+ },
+ "frameLog": "cursor_subject0_free_cursor_log_2026-11-20_17-44-39.csv",
+ "trials": [],
+ "clicks": [
+  {
+   "t_perf": 828672.5973702,
+   "t_task_s": 43.57672459993046,
+   "t_wall_ms": 1795225523163.7703,
+   "device_ts_us": 1795225524569492.2,
+   "clench_p": 0.9997801184654236,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 828674.5982004,
+   "t_task_s": 45.57755479996558,
+   "t_wall_ms": 1795225525164.6003,
+   "device_ts_us": 1795225526572480.2,
+   "clench_p": 0.9998781681060791,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  },
+  {
+   "t_perf": 828678.1034443,
+   "t_task_s": 49.08279869996477,
+   "t_wall_ms": 1795225528669.8442,
+   "device_ts_us": 1795225530077869.2,
+   "clench_p": 0.9998772144317627,
+   "segment": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3
+  }
+ ],
+ "systemMouseEvents": [
+  {
+   "t_perf": 828644.0307107,
+   "t_task_s": 15.01006509992294,
+   "t_wall_ms": 1795225494597.1113,
+   "event": "engage",
+   "reason": "segment live",
+   "x": 1921,
+   "y": 764,
+   "trial": 1,
+   "phase": 3
+  },
+  {
+   "t_perf": 828683.0386947,
+   "t_task_s": 54.01804909994826,
+   "t_wall_ms": 1795225533605.0964,
+   "event": "disengage",
+   "reason": "mouse moved by hand",
+   "trial": 1,
+   "phase": 3
+  }
+ ],
+ "recordings": {
+  "TCP socket - port 3333": "C:/Users/MullerLab/Documents/biogui_cursor/Data/subject0_closed_loop/cursor_subject0_free"
+ },
+ "decoder": {
+  "file": "C:\\Users\\MullerLab\\Documents\\biogui_cursor\\models\\clench_subject0_2026-11-17_8targets_level_ratios_ft_2026-11-20_17-26-25.pt",
+  "kind": "cnn",
+  "channels": [
+   0,
+   1,
+   3,
+   4,
+   5,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15
+  ],
+  "features": {
+   "fs": 1996.4735336605984,
+   "win_s": 0.2,
+   "step_s": 0.05,
+   "highpass_hz": 20.0,
+   "lowpass_hz": null,
+   "notch_hz": 60.0,
+   "n_harmonics": 8,
+   "level_tau_s": 30.0,
+   "fixed_level": 0.0545502,
+   "history": 0,
+   "log_inputs": true,
+   "ratios": true,
+   "level_input": true,
+   "bands": [],
+   "td_features": [],
+   "input_mean": 0.0,
+   "input_std": 1.0
+  },
+  "trained_on": {
+   "finetuned_from": "clench_subject0_2026-11-17_8targets_level_ratios.pt",
+   "base_training": {
+    "session": "subject0_2026-11-17_16-07-15",
+    "blocks": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8
+    ],
+    "extra_sessions": [
+     "subject0_2026-11-08_16-16-10_aligned.npz",
+     "subject0_2026-11-08_16-35-47_aligned.npz"
+    ],
+    "epochs": 200,
+    "crop": 128,
+    "seed": 0,
+    "git_commit": "21ae11b",
+    "cv_scores": {
+     "clicks": {
+      "threshold": 0.8,
+      "hold_ms": null,
+      "hits": 64,
+      "bursts": 64,
+      "false": 1,
+      "false_per_min": 0.08509431286342391,
+      "latency_ms_median": 149.99999999997726,
+      "latency_ms_p90": 150.00000000009095,
+      "false_where": {
+       "move out": 1
+      }
+     },
+     "velocity": {
+      "vx": 0.8097416120144523,
+      "vy": 0.7910670726055945,
+      "speed": 0.7819772479348485,
+      "direction_cos_moving": 0.9219708924457597,
+      "direction_within_45deg_moving": 0.9412073490813648
+     }
+    }
+   },
+   "calibration": "subject0/2026-11-20_17-26-25",
+   "trials": 16,
+   "epochs": 150,
+   "lr": 0.0003,
+   "crop": 128,
+   "seed": 0,
+   "git_commit": "d8fbfbc",
+   "check": {
+    "as is": {
+     "dir45": 92.3157894736842,
+     "dir22": 74.94736842105263,
+     "reach_trials": 87.5,
+     "click_hits": 16,
+     "clenches": 16,
+     "false_per_min": 0.34512106132256926
+    },
+    "re-standardized": {
+     "dir45": 94.94736842105263,
+     "dir22": 75.1578947368421,
+     "reach_trials": 87.5,
+     "click_hits": 16,
+     "clenches": 16,
+     "false_per_min": 0.34512106132256926
+    },
+    "fine-tuned": {
+     "dir45": 96.63157894736842,
+     "dir22": 88.52631578947368,
+     "reach_trials": 100.0,
+     "click_hits": 16,
+     "clenches": 16,
+     "false_per_min": 0.34512106132256926
+    }
+   }
+  }
+ },
+ "click": {
+  "threshold": 0.8,
+  "hold_ms": 100,
+  "hold_windows": 2,
+  "rearm_windows": 3
+ },
+ "segments": [
+  {
+   "index": 0,
+   "kind": "start",
+   "trial": 0,
+   "target": 0,
+   "phase": 0,
+   "trigger": 0,
+   "duration_ms": 15010,
+   "planned_start_perf": 828629.0206456,
+   "planned_start_wall_ms": 1795225479587.0476,
+   "observed_start_perf": 828629.0224632,
+   "observed_start_wall_ms": 1795225479588.8633
+  },
+  {
+   "index": 1,
+   "kind": "trial",
+   "trial": 1,
+   "target": 0,
+   "phase": 3,
+   "trigger": 103,
+   "duration_ms": 0,
+   "planned_start_perf": 828644.0306456,
+   "planned_start_wall_ms": 1795225494597.0476,
+   "observed_start_perf": 828644.0304195,
+   "observed_start_wall_ms": 1795225494596.8198
+  }
+ ]
+}
