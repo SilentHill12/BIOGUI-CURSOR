@@ -254,3 +254,82 @@ def test_config_rejects_bad_assist_settings(change):
 def test_config_assist_defaults():
     out, err = validateCenterOutConfig(dict(FREE, systemMouse={"enabled": True, "dock": "lazy"}))
     assert err == "" and out["systemMouse"]["dock"] == "lazy" and out["systemMouse"]["snapRadius_px"] == 60
+
+
+# ---------- a protected window in front (Windows refuses moves and clicks) ----------
+
+
+class Refusing(Backend):
+    """Backend whose moves and clicks Windows refuses while `refuse` is set (e.g. the On-Screen Keyboard in front)."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.refuse = False
+
+    def setCursorPos(self, x, y):
+        if self.refuse:
+            return False
+        super().setCursorPos(x, y)
+        return True
+
+    def leftClick(self):
+        if self.refuse:
+            raise OSError(5, "SendInput failed")
+        super().leftClick()
+
+    def leftUp(self):
+        if self.refuse:
+            raise OSError(5, "SendInput failed")
+        super().leftUp()
+
+
+def makeRefusing(**backend):
+    events = []
+    b = Refusing(**backend)
+    m = SystemMouse({**SYSTEM_MOUSE_DEFAULTS, "enabled": True, "clicks": True}, b,
+                    onEvent=lambda e, f: events.append((e, f)), ownPid=1234)
+    m.setLive(True)
+    return m, b, events
+
+
+def test_refused_moves_block_instead_of_looking_like_a_hand_and_recover():
+    m, b, events = makeRefusing(pos=(500, 500))
+    m.move(0.5, 0.0, 0.0)
+    b.refuse = True
+    for k in range(1, 21):  # 2 s of moving right: 800 px wanted, the pointer stays put
+        m.move(0.5, 0.0, k * 0.1)
+    assert m.engaged and m.blocked and b.pos == (500, 500)
+    assert [e for e, _ in events].count("blocked") == 1
+    b.pos = (700, 520)  # the pointer moves meanwhile (by hand, or the protected window): no takeover while blocked
+    m.move(0.5, 0.0, 2.1)
+    assert m.engaged
+    b.refuse = False
+    m.move(0.5, 0.0, 2.2)  # carries on from where the pointer is
+    assert not m.blocked and b.pos == (740, 520) and events[-1][0] == "unblocked"
+    b.pos = (900, 900)  # a real hand move is caught again
+    m.move(0.0, 0.0, 2.3)
+    assert not m.engaged and events[-1][1]["reason"] == "mouse moved by hand"
+
+
+def test_refused_clicks_are_logged_and_a_refused_drop_keeps_holding():
+    m, b, events = makeRefusing(pos=(300, 300))
+    b.refuse = True
+    f = m.click()
+    assert f["refused"] and m.blocked and m.clicks == 0 and m.engaged
+    b.refuse = False
+    assert "refused" not in m.click() and not m.blocked and m.clicks == 1
+    m.modes.select("drag")
+    m.click()  # grabbed
+    b.refuse = True
+    assert m.click()["refused"] and m.modes.holding  # the drop was refused: still held
+    b.refuse = False
+    assert m.click()["kind"] == "up" and not m.modes.holding
+
+
+def test_win32_is_admin():
+    import sys
+    if sys.platform != "win32":
+        pytest.skip("Windows only")
+    from biogui.modules.center_out.system_mouse import Win32Mouse
+    w = Win32Mouse()
+    assert isinstance(w.isAdmin(), bool)

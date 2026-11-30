@@ -26,6 +26,11 @@ Safety:
   while a clench is detected, as the on-screen cursor does;
 - a drag's button is released on any disengage, and a drop is never blocked, so the left
   button is never left held down;
+- Windows refuses pointer moves and clicks from an ordinary program while a protected window
+  (one with higher rights, e.g. the On-Screen Keyboard, Task Manager) is in front. Then the
+  mouse stays engaged but "blocked": a refused move or click is logged ("blocked" /
+  "unblocked" events, clicks with "refused"), the hand-takeover check pauses (the pointer did
+  not go where it was put) and the status says so. Running BIOGUI as administrator lifts it;
 - the pointer is clamped to the desktop (all screens);
 - every engage, disengage, click (kind, snapped item), dock pick and scroll is logged in the
   session file ("systemMouseEvents").
@@ -141,8 +146,17 @@ class Win32Mouse:
             raise OSError(ctypes.get_last_error(), "GetCursorPos failed")
         return p.x, p.y
 
-    def setCursorPos(self, x: int, y: int) -> None:
-        self._user32.SetCursorPos(int(x), int(y))
+    def setCursorPos(self, x: int, y: int) -> bool:
+        """False when Windows refused (a protected window such as the on-screen keyboard is in front)."""
+        return bool(self._user32.SetCursorPos(int(x), int(y)))
+
+    @staticmethod
+    def isAdmin() -> bool:
+        """Whether BIOGUI runs as administrator (then protected windows let it move the pointer)."""
+        try:
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except (AttributeError, OSError):
+            return False
 
     def _send(self, events: list[tuple[int, int]]) -> None:
         """Mouse events [(MOUSEEVENTF_* flag, mouseData)] in one SendInput call, where the pointer is."""
@@ -240,6 +254,14 @@ class SystemMouse:
         self.captured: Target | None = None  # the item a click would go to now (for the ring on screen)
         self._wheel = [0.0, 0.0]  # scroll mode: wheel deltas not sent yet (vertical, horizontal)
         self._scrolled = [0, 0]  # sent since scrolling began (logged when it ends)
+        self.blocked = False  # Windows refused the last pointer move or click (a protected window in front)
+        isAdmin = getattr(backend, "isAdmin", None)
+        self.admin = bool(isAdmin()) if callable(isAdmin) else False
+
+    def _setBlocked(self, blocked: bool, what: str) -> None:
+        if blocked != self.blocked:
+            self.blocked = blocked
+            self._event("blocked" if blocked else "unblocked", what=what, admin=self.admin)
 
     # ---------- the dock ----------
 
@@ -301,7 +323,7 @@ class SystemMouse:
         x, y = self._backend.cursorPos()
         self._pos, self._put, self._tLast = (float(x), float(y)), (x, y), None
         self._engaged, self._userStopped = True, False
-        self._event("engage", reason=reason, x=x, y=y)
+        self._event("engage", reason=reason, x=x, y=y, admin=self.admin)
         return True
 
     def disengage(self, reason: str, byUser: bool = False) -> bool:
@@ -312,12 +334,16 @@ class SystemMouse:
             return False
         self._engaged = False
         if self.modes.holding:  # never leave the left button down
-            self._backend.leftUp()
-            self._event("click", kind="up", reason="released on disengage")
+            try:
+                self._backend.leftUp()
+                self._event("click", kind="up", reason="released on disengage")
+            except OSError:
+                self._event("click", kind="up", reason="released on disengage", refused=True)
         if self.modes.scrolling:
             self._endScroll("disengage")
         self.modes.reset()
         self.captured = None
+        self.blocked = False
         self._event("disengage", reason=reason)
         return True
 
@@ -342,12 +368,16 @@ class SystemMouse:
         """
         Integrate the velocity (workspace units per second, y up) from the last call to t
         (seconds) and put the pointer there. Returns the pointer position, or None when not
-        engaged. A pointer moved by hand (takeover_px away from where it was put) disengages.
+        engaged. A pointer moved by hand (takeover_px away from where it was put) disengages,
+        except while Windows is refusing the moves (blocked): then it carries on from wherever
+        the pointer is.
         """
         if not self._engaged:
             return None
         found = self._backend.cursorPos()
-        if self._put is not None and max(abs(found[0] - self._put[0]), abs(found[1] - self._put[1])) \
+        if self.blocked:
+            self._pos, self._put = (float(found[0]), float(found[1])), found
+        elif self._put is not None and max(abs(found[0] - self._put[0]), abs(found[1] - self._put[1])) \
                 > self.settings["takeover_px"]:
             self.disengage("mouse moved by hand", byUser=True)
             return None
@@ -370,8 +400,12 @@ class SystemMouse:
         self.captured = capture(x, y, targets, s["snapRadius_px"])[0]
         target = (int(round(x)), int(round(y)))
         if target != found:
-            self._backend.setCursorPos(*target)
+            refused = self._backend.setCursorPos(*target) is False
+            self._setBlocked(refused, "move")
             found = self._backend.cursorPos()  # Windows may move it (gaps between screens)
+            if refused:  # start again from where the pointer really is
+                self._pos, self._put = (float(found[0]), float(found[1])), found
+                return found
         self._put = found
         # keep the fraction of a pixel unless Windows moved the pointer elsewhere
         self._pos = (x, y) if found == target else (float(found[0]), float(found[1]))
@@ -386,7 +420,12 @@ class SystemMouse:
             if steps:
                 delta = steps * WHEEL_STEP
                 self._wheel[i] -= delta
-                self._backend.wheel(delta, horizontal=horizontal)
+                try:
+                    self._backend.wheel(delta, horizontal=horizontal)
+                except OSError:  # refused: dropped
+                    self._setBlocked(True, "scroll")
+                    continue
+                self._setBlocked(False, "scroll")
                 self._scrolled[i] += delta
 
     def _endScroll(self, reason: str) -> None:
@@ -422,7 +461,8 @@ class SystemMouse:
             fields.update(target=target.name[:80], targetType=target.kind)
             if not inside:
                 cx, cy = target.center
-                self._backend.setCursorPos(cx, cy)
+                if self._backend.setCursorPos(cx, cy) is False:
+                    self._setBlocked(True, "snap")
                 x, y = self._backend.cursorPos()
                 self._pos, self._put = (float(x), float(y)), (x, y)
                 fields.update(snappedX=x, snappedY=y)
@@ -435,9 +475,18 @@ class SystemMouse:
                 self.modes.holding = False
                 self.modes.mode = "drag"
         else:
-            getattr(self._backend, {"left": "leftClick", "double": "doubleClick", "right": "rightClick",
-                                    "down": "leftDown", "up": "leftUp"}[action])()
-            self.clicks += 1
+            try:
+                getattr(self._backend, {"left": "leftClick", "double": "doubleClick", "right": "rightClick",
+                                        "down": "leftDown", "up": "leftUp"}[action])()
+                self.clicks += 1
+                self._setBlocked(False, "click")
+            except OSError:  # Windows refused the input (a protected window in front)
+                fields["refused"] = True
+                self._setBlocked(True, "click")
+                if action == "down":  # nothing grabbed: stay waiting to grab
+                    self.modes.holding, self.modes.mode = False, "drag"
+                elif action == "up":  # still held: the next clench (or a disengage) releases it
+                    self.modes.holding, self.modes.mode = True, "drag"
         fields["blocked"] = blocked
         self._event("click", **fields)
         return fields

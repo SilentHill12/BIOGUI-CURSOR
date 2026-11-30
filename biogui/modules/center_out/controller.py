@@ -561,6 +561,9 @@ class CenterOutController(QObject):
 
     def _mouseStatusText(self) -> str:
         m = self._mouse
+        if m.engaged and m.blocked:
+            fix = "" if m.admin else ": run BIOGUI as administrator"
+            return f"MOUSE BLOCKED by a protected window (e.g. On-Screen Keyboard){fix}  (Esc: off)"
         if m.engaged:
             mode = m.modes.mode + (" (holding)" if m.modes.holding else "")
             return "MOUSE ON" + (f" + clicks: {mode}" if m.clicksEnabled else "") + "  (Esc: off)"

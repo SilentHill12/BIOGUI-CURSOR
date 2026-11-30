@@ -122,7 +122,7 @@ def test_no_motion_before_the_free_segment():
 def test_moves_from_where_the_pointer_was():
     m, b, events = make(pos=(100, 200))
     m.setLive(True)
-    assert events == [("engage", {"reason": "segment live", "x": 100, "y": 200})]
+    assert events == [("engage", {"reason": "segment live", "x": 100, "y": 200, "admin": False})]
     m.move(1.0, 0.5, 10.0)  # first call: time zero, no move
     assert b.sets == []
     for i in range(1, 11):  # 10 frames of 10 ms at (1, 0.5) units / s, 800 px / s per unit
