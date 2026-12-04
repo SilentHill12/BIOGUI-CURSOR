@@ -1,0 +1,50 @@
+{
+ "center_out_8_runs": 18,
+ "finished_runs": 15,
+ "targets_hit_total": [
+  455,
+  486
+ ],
+ "runs_32_of_32": [
+  "2026-11-19_16-30-25",
+  "2026-11-19_17-10-41",
+  "2026-11-19_17-22-25",
+  "2026-11-20_15-58-52",
+  "2026-11-20_16-10-54",
+  "2026-11-20_16-22-01",
+  "2026-11-20_16-30-33"
+ ],
+ "clench_prompts_clicked_total": [
+  449,
+  455
+ ],
+ "false_clicks_total": 23,
+ "false_per_min_overall": 0.2340384901736059,
+ "task_minutes_total": 98.27443333333325,
+ "click_latency_from_cue_ms": {
+  "median": 488.186499918811,
+  "q25": 359.810599940829,
+  "q75": 679.3311000801623,
+  "n": 449
+ },
+ "fitts_bps_best_center_out_run": 1.2442364819687184,
+ "fitts_bps_median_over_finished_runs": 0.9368669749979642,
+ "pursuit": [
+  {
+   "run": "2026-11-18_19-32-14",
+   "targets": 24,
+   "hits": 22,
+   "fitts_bps_median": 0.4587096080889137,
+   "reach_s_median": 3.9595000000000002,
+   "click_ms_median": 577.5
+  },
+  {
+   "run": "2026-11-18_19-39-44",
+   "targets": 24,
+   "hits": 24,
+   "fitts_bps_median": 0.274119958157523,
+   "reach_s_median": 7.384,
+   "click_ms_median": 517.5
+  }
+ ]
+}

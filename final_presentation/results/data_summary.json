@@ -1,0 +1,58 @@
+{
+ "kinds": [
+  {
+   "kind": "training",
+   "label": "Training recordings",
+   "what": "Follow a moving dot with the tongue; clench on cue",
+   "sessions": 4,
+   "days": 3,
+   "trials": 258,
+   "minutes": 46.64
+  },
+  {
+   "kind": "calibration",
+   "label": "Daily calibrations",
+   "what": "Same task, 16\u201332 trials at the start of a day",
+   "sessions": 6,
+   "days": 4,
+   "trials": 128,
+   "minutes": 24.28
+  },
+  {
+   "kind": "center_out",
+   "label": "Live: center-out",
+   "what": "Steer the cursor to a target and back; clench to click",
+   "sessions": 20,
+   "days": 5,
+   "trials": 553,
+   "minutes": 117.98
+  },
+  {
+   "kind": "pursuit",
+   "label": "Live: random targets",
+   "what": "Steer to targets anywhere on screen; clench to click",
+   "sessions": 2,
+   "days": 1,
+   "trials": 48,
+   "minutes": 6.63
+  },
+  {
+   "kind": "free",
+   "label": "Live: laptop mouse",
+   "what": "Drive the real computer pointer and click",
+   "sessions": 4,
+   "days": 1,
+   "trials": 0,
+   "minutes": 10.18
+  }
+ ],
+ "total": {
+  "sessions": 36,
+  "days": 6,
+  "trials": 987,
+  "minutes": 205.71,
+  "emg_gb": 1.6122999999999998,
+  "first_day": "2026-10-29",
+  "last_day": "2026-11-20"
+ }
+}

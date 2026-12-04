@@ -1,0 +1,4 @@
+results/preds/
+results/everyone_preds/
+results/everyone_cache/
+results/*.log

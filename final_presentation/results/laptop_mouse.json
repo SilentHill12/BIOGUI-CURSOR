@@ -1,0 +1,40 @@
+{
+ "sessions": [
+  {
+   "run": "2026-11-20_17-44-39",
+   "clicks_enabled": false,
+   "gain": 2.0,
+   "minutes_under_control": 0.65,
+   "clicks_sent": 0,
+   "clicks_blocked": 0
+  },
+  {
+   "run": "2026-11-20_17-46-46",
+   "clicks_enabled": true,
+   "gain": 1.5,
+   "minutes_under_control": 2.08,
+   "clicks_sent": 24,
+   "clicks_blocked": 5
+  },
+  {
+   "run": "2026-11-20_17-50-42",
+   "clicks_enabled": true,
+   "gain": 1.5,
+   "minutes_under_control": 4.84,
+   "clicks_sent": 39,
+   "clicks_blocked": 3
+  },
+  {
+   "run": "2026-11-20_17-56-38",
+   "clicks_enabled": true,
+   "gain": 1.5,
+   "minutes_under_control": 1.53,
+   "clicks_sent": 9,
+   "clicks_blocked": 1
+  }
+ ],
+ "total": {
+  "minutes_under_control": 9.1,
+  "clicks_sent": 72
+ }
+}

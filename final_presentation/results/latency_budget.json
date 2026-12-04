@@ -1,0 +1,28 @@
+{
+ "200 ms windows\n(deployed)": {
+  "run": "2026-11-20_15-58-52",
+  "win_ms": 200.0,
+  "step_ms": 50.0,
+  "packet_interval_ms": 101.51910781860352,
+  "radio_buffer_ms": 64.5064115524292,
+  "window_ms": 100.0,
+  "decoder_ms": 1.434,
+  "display_ms": 7.95577498502098,
+  "hits": 32,
+  "trials": 32,
+  "total_ms": 173.89618653745018
+ },
+ "100 ms windows\n(fast decoder)": {
+  "run": "2026-11-20_16-22-01",
+  "win_ms": 100.0,
+  "step_ms": 25.0,
+  "packet_interval_ms": 101.58705711364746,
+  "radio_buffer_ms": 53.23946475982666,
+  "window_ms": 50.0,
+  "decoder_ms": 1.667,
+  "display_ms": 7.953650027047843,
+  "hits": 32,
+  "trials": 32,
+  "total_ms": 112.8601147868745
+ }
+}

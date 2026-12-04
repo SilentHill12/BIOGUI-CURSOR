@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="823.5pt" height="277.1856pt" viewBox="0 0 823.5 277.1856" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-11-30T10:39:05.457209</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 277.1856 
+L 823.5 277.1856 
+L 823.5 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="line2d_1">
+    <path d="M 7.2 50.397633 
+L 792.027 50.397633 
+" clip-path="url(#p6f0cfad1ee)" style="fill: none; stroke: #52514e; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_2">
+    <path d="M 7.2 86.39566 
+L 792.027 86.39566 
+" clip-path="url(#p6f0cfad1ee)" style="fill: none; stroke: #e4e3df; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_3">
+    <path d="M 7.2 122.393688 
+L 792.027 122.393688 
+" clip-path="url(#p6f0cfad1ee)" style="fill: none; stroke: #e4e3df; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_4">
+    <path d="M 7.2 158.391715 
+L 792.027 158.391715 
+" clip-path="url(#p6f0cfad1ee)" style="fill: none; stroke: #e4e3df; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_5">
+    <path d="M 7.2 194.389742 
+L 792.027 194.389742 
+" clip-path="url(#p6f0cfad1ee)" style="fill: none; stroke: #e4e3df; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_6">
+    <path d="M 7.2 230.38777 
+L 792.027 230.38777 
+" clip-path="url(#p6f0cfad1ee)" style="fill: none; stroke: #52514e; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="text_1">
+    <text style="font-weight: 700; font-size: 14px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #52514e" x="181.1565" y="36.021666" transform="rotate(-0 181.1565 36.021666)">What the user does</text>
+   </g>
+   <g id="text_2">
+    <text style="font-weight: 700; font-size: 14px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #52514e" x="654.48" y="36.021666" transform="rotate(-0 654.48 36.021666)">Sessions</text>
+   </g>
+   <g id="text_3">
+    <text style="font-weight: 700; font-size: 14px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #52514e" x="731.3445" y="36.021666" transform="rotate(-0 731.3445 36.021666)">Trials</text>
+   </g>
+   <g id="text_4">
+    <text style="font-weight: 700; font-size: 14px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #52514e" x="792.027" y="36.021666" transform="rotate(-0 792.027 36.021666)">Minutes</text>
+   </g>
+   <g id="text_5">
+    <text style="font-weight: 700; font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="7.2" y="72.537115" transform="rotate(-0 7.2 72.537115)">Training recordings</text>
+   </g>
+   <g id="text_6">
+    <text style="font-size: 14.5px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="181.1565" y="72.148946" transform="rotate(-0 181.1565 72.148946)">Follow a moving dot with the tongue; clench on cue</text>
+   </g>
+   <g id="text_7">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="654.48" y="72.537272" transform="rotate(-0 654.48 72.537272)">4</text>
+   </g>
+   <g id="text_8">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="731.3445" y="72.537272" transform="rotate(-0 731.3445 72.537272)">258</text>
+   </g>
+   <g id="text_9">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="792.027" y="72.537272" transform="rotate(-0 792.027 72.537272)">47</text>
+   </g>
+   <g id="text_10">
+    <text style="font-weight: 700; font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="7.2" y="108.535143" transform="rotate(-0 7.2 108.535143)">Daily calibrations</text>
+   </g>
+   <g id="text_11">
+    <text style="font-size: 14.5px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="181.1565" y="108.146974" transform="rotate(-0 181.1565 108.146974)">Same task, 16–32 trials at the start of a day</text>
+   </g>
+   <g id="text_12">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="654.48" y="108.535299" transform="rotate(-0 654.48 108.535299)">6</text>
+   </g>
+   <g id="text_13">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="731.3445" y="108.535299" transform="rotate(-0 731.3445 108.535299)">128</text>
+   </g>
+   <g id="text_14">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="792.027" y="108.535299" transform="rotate(-0 792.027 108.535299)">24</text>
+   </g>
+   <g id="text_15">
+    <text style="font-weight: 700; font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #2a78d6" x="7.2" y="144.533326" transform="rotate(-0 7.2 144.533326)">Live: center-out</text>
+   </g>
+   <g id="text_16">
+    <text style="font-size: 14.5px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="181.1565" y="144.145001" transform="rotate(-0 181.1565 144.145001)">Steer the cursor to a target and back; clench to click</text>
+   </g>
+   <g id="text_17">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="654.48" y="144.533326" transform="rotate(-0 654.48 144.533326)">20</text>
+   </g>
+   <g id="text_18">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="731.3445" y="144.533326" transform="rotate(-0 731.3445 144.533326)">553</text>
+   </g>
+   <g id="text_19">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="792.027" y="144.533326" transform="rotate(-0 792.027 144.533326)">118</text>
+   </g>
+   <g id="text_20">
+    <text style="font-weight: 700; font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #2a78d6" x="7.2" y="180.531198" transform="rotate(-0 7.2 180.531198)">Live: random targets</text>
+   </g>
+   <g id="text_21">
+    <text style="font-size: 14.5px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="181.1565" y="180.143029" transform="rotate(-0 181.1565 180.143029)">Steer to targets anywhere on screen; clench to click</text>
+   </g>
+   <g id="text_22">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="654.48" y="180.531354" transform="rotate(-0 654.48 180.531354)">2</text>
+   </g>
+   <g id="text_23">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="731.3445" y="180.531354" transform="rotate(-0 731.3445 180.531354)">48</text>
+   </g>
+   <g id="text_24">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="792.027" y="180.531354" transform="rotate(-0 792.027 180.531354)">7</text>
+   </g>
+   <g id="text_25">
+    <text style="font-weight: 700; font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #2a78d6" x="7.2" y="216.529381" transform="rotate(-0 7.2 216.529381)">Live: laptop mouse</text>
+   </g>
+   <g id="text_26">
+    <text style="font-size: 14.5px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="181.1565" y="216.141198" transform="rotate(-0 181.1565 216.141198)">Drive the real computer pointer and click</text>
+   </g>
+   <g id="text_27">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="654.48" y="216.529381" transform="rotate(-0 654.48 216.529381)">4</text>
+   </g>
+   <g id="text_28">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="731.3445" y="216.529381" transform="rotate(-0 731.3445 216.529381)">—</text>
+   </g>
+   <g id="text_29">
+    <text style="font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="792.027" y="216.529381" transform="rotate(-0 792.027 216.529381)">10</text>
+   </g>
+   <g id="text_30">
+    <text style="font-weight: 700; font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="7.2" y="252.527409" transform="rotate(-0 7.2 252.527409)">Total</text>
+   </g>
+   <g id="text_31">
+    <text style="font-size: 14.5px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #52514e" x="181.1565" y="252.139083" transform="rotate(-0 181.1565 252.139083)">6 days, 16 EMG channels at ~2 kHz, 1.6 GB</text>
+   </g>
+   <g id="text_32">
+    <text style="font-weight: 700; font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="654.48" y="252.527409" transform="rotate(-0 654.48 252.527409)">36</text>
+   </g>
+   <g id="text_33">
+    <text style="font-weight: 700; font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="731.3445" y="252.527409" transform="rotate(-0 731.3445 252.527409)">987</text>
+   </g>
+   <g id="text_34">
+    <text style="font-weight: 700; font-size: 16px; font-family: 'Arial', 'Helvetica', 'DejaVu Sans', sans-serif; text-anchor: end; fill: #0b0b0b" x="792.027" y="252.527409" transform="rotate(-0 792.027 252.527409)">206</text>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p6f0cfad1ee">
+   <rect x="7.2" y="7.2" width="809.1" height="262.7856"/>
+  </clipPath>
+ </defs>
+</svg>

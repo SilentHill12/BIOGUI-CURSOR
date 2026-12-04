@@ -1,0 +1,174 @@
+{
+ "subject0_open": {
+  "header": [
+   "Test",
+   "Direction accuracy\n(\u00b122.5\u00b0)",
+   "Velocity R\u00b2"
+  ],
+  "rows": [
+   [
+    "Same session (held-out trials)",
+    "90%",
+    "0.84"
+   ],
+   [
+    "New day, no calibration",
+    "41%",
+    "0.16"
+   ],
+   [
+    "New day, 8 calibration trials (1.5 min)",
+    "83%",
+    "0.73"
+   ],
+   [
+    "New day, 24 calibration trials (4.5 min)",
+    "87%",
+    "0.79"
+   ]
+  ]
+ },
+ "subject0_closed": {
+  "header": [
+   "Task",
+   "Runs",
+   "Targets reached",
+   "Returned\nto centre",
+   "Clicks\non cue",
+   "False clicks\nper min",
+   "Median time\nto target"
+  ],
+  "rows": [
+   [
+    "Center-out, 4 targets",
+    "2",
+    "61/64 (95%)",
+    "31/31 (100%)",
+    "31/31",
+    "0.16",
+    "2.9 s"
+   ],
+   [
+    "Center-out, 8 targets (all runs)",
+    "18",
+    "455/486 (94%)",
+    "412/455 (91%)",
+    "449/455",
+    "0.23",
+    "2.3 s"
+   ],
+   [
+    "Center-out, 8 targets (final day)",
+    "4",
+    "128/128 (100%)",
+    "128/128 (100%)",
+    "128/128",
+    "0.00",
+    "2.0 s"
+   ],
+   [
+    "Random targets",
+    "2",
+    "46/48 (96%)",
+    "\u2014",
+    "\u2014",
+    "\u2014",
+    "5.7 s"
+   ]
+  ]
+ },
+ "everyone_open": {
+  "header": [
+   "Subject",
+   "Task",
+   "Trials",
+   "Direction accuracy\n(\u00b122.5\u00b0)",
+   "Velocity R\u00b2",
+   "Clenches\ndetected",
+   "False clicks\nper min"
+  ],
+  "rows": [
+   [
+    "Subject 0",
+    "8 targets",
+    "64",
+    "91%",
+    "0.85",
+    "64/64",
+    "0.09"
+   ],
+   [
+    "Subject 1",
+    "8 targets, no clench",
+    "64",
+    "48%",
+    "0.41",
+    "\u2014",
+    "\u2014"
+   ],
+   [
+    "Subject 2",
+    "4 targets",
+    "65",
+    "85%",
+    "0.79",
+    "52/52",
+    "0.20"
+   ]
+  ]
+ },
+ "everyone_closed": {
+  "header": [
+   "Subject",
+   "Task",
+   "Runs",
+   "Targets reached",
+   "Returned\nto centre",
+   "Clicks\non cue",
+   "False clicks\nper min",
+   "Median time\nto target"
+  ],
+  "rows": [
+   [
+    "Subject 0",
+    "4 targets",
+    "2",
+    "61/64 (95%)",
+    "31/31 (100%)",
+    "31/31",
+    "0.16",
+    "2.9 s"
+   ],
+   [
+    "Subject 0",
+    "8 targets",
+    "18",
+    "455/486 (94%)",
+    "412/455 (91%)",
+    "449/455",
+    "0.23",
+    "2.3 s"
+   ],
+   [
+    "Subject 1",
+    "not tested live",
+    "\u2014",
+    "\u2014",
+    "\u2014",
+    "\u2014",
+    "\u2014",
+    "\u2014"
+   ],
+   [
+    "Subject 2",
+    "4 targets",
+    "3",
+    "28/40 (70%)",
+    "15/28 (54%)",
+    "28/28",
+    "1.52",
+    "4.1 s"
+   ]
+  ]
+ }
+}

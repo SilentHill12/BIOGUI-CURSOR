@@ -1,0 +1,64 @@
+{
+ "ours": {
+  "mid": 0.9368669749979642,
+  "lo": 0.47959644185786765,
+  "hi": 1.2442364819687184,
+  "definition": "median over finished 8-target closed-loop runs of each run's median per-target Fitts throughput, log2(D/W+1)/reach time, D = 0.7, W = 0.24"
+ },
+ "literature": [
+  {
+   "name": "Mouse",
+   "x": 0,
+   "lo": 3.7,
+   "hi": 4.9,
+   "metric": "fitts",
+   "source": "Soukoreff & MacKenzie 2004 (ISO 9241-9 mouse studies ~3.7-4.9); Zhang & MacKenzie 2007: 4.68",
+   "url": "https://www.yorku.ca/mack/ijhcs2004.html"
+  },
+  {
+   "name": "Eye gaze",
+   "x": 1,
+   "lo": 2.13,
+   "hi": 3.78,
+   "metric": "fitts",
+   "source": "Zhang & MacKenzie 2007 (best technique 3.78); Hansen et al. 2018 (HMD gaze 2.13)",
+   "url": "https://www.yorku.ca/mack/hcii2007.html"
+  },
+  {
+   "name": "Head pointer",
+   "x": 1,
+   "lo": 2.47,
+   "hi": 2.47,
+   "metric": "fitts",
+   "source": "Hansen et al. 2018, ETRA (head pointing 2.47)",
+   "url": "https://www.yorku.ca/mack/etra2018.html"
+  },
+  {
+   "name": "Tongue Drive\n(magnet)",
+   "x": 3,
+   "lo": 1.67,
+   "hi": 1.67,
+   "metric": "fitts",
+   "source": "Yousefi, Huo & Ghovanloo, center-out Fitts task (TDS 1.67, mouse 3.99)",
+   "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3168682"
+  },
+  {
+   "name": "BrainGate",
+   "x": 4,
+   "lo": 1.4,
+   "hi": 3.7,
+   "metric": "bitrate",
+   "source": "Pandarinath et al. 2017 eLife, typing (1.4-3.7 bits/s)",
+   "url": "https://elifesciences.org/articles/18554"
+  },
+  {
+   "name": "Neuralink",
+   "x": 4,
+   "lo": 8.0,
+   "hi": 11.3,
+   "metric": "bitrate",
+   "source": "Neuralink Webgrid, company-reported (8 BPS 2024; 11.32 BPS Oct 2026)",
+   "url": "https://neuralink.com/webgrid"
+  }
+ ]
+}
