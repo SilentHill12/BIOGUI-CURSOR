@@ -34,13 +34,12 @@ Run the script [`main.py`](https://github.com/pulp-bio/biogui/blob/main/main.py)
 In the [`utils`](https://github.com/pulp-bio/biogui/blob/main/utils) folder there are some utility scripts: the most useful one is [`plot_signal.py`](https://github.com/pulp-bio/biogui/blob/main/utils/plot_signal.py), which shows how to open the `.bio` binary file containing the acquired signals.
 
 ## Authors
-This work was realized mainly at the [Energy-Efficient Embedded Systems Laboratory (EEES Lab)](https://dei.unibo.it/it/ricerca/laboratori-di-ricerca/eees) 
+This basis of this work, BIOGUI, was realized mainly at the [Energy-Efficient Embedded Systems Laboratory (EEES Lab)](https://dei.unibo.it/it/ricerca/laboratori-di-ricerca/eees) 
 of University of Bologna (Italy) by:
 - [Mattia Orlandi](https://www.unibo.it/sitoweb/mattia.orlandi/en)
 - [Pierangelo Maria Rapa](https://www.unibo.it/sitoweb/pierangelomaria.rapa/en)
 
 ## Citation
-If you would like to reference the project, please cite the following paper:
 ```
 @ARTICLE{10552147,
   author={Orlandi, Mattia and Rapa, Pierangelo Maria and Zanghieri, Marcello and Frey, Sebastian and Kartsch, Victor and Benini, Luca and Benatti, Simone},
